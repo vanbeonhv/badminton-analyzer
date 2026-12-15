@@ -20,6 +20,9 @@ from .schema import ShuttleData, SlotTrack
 from .video_io import VideoMeta
 
 W, H = 1280, 720
+# Khung dọc 720x1280, sân vẫn dựng đứng (xa ở trên): video quay dọc thật, KHÔNG phải cảnh ngang bị xoay.
+PORTRAIT_SIZE = (720, 1280)
+PORTRAIT_CORNERS = [[200.0, 300.0], [520.0, 300.0], [650.0, 1150.0], [70.0, 1150.0]]
 BASE_M = {1: (1.8, 10.4), 2: (4.3, 10.4), 3: (1.8, 3.0), 4: (4.3, 3.0)}
 HITTERS = [[1, 3, 2, 4, 1, 3, 2], [3, 1, 4, 2, 3]]  # người đánh theo từng pha cầu (xen kẽ hai nửa sân)
 SPECTATOR_M = (-3.0, 8.0)
@@ -54,9 +57,10 @@ def _appearance(key: int, rng: np.random.Generator) -> np.ndarray:
     return v / v.sum()
 
 
-def build_scenario4(fps: float = 30.0, *, occlude: bool = False, seed: int = 0) -> Scenario4:
+def build_scenario4(fps: float = 30.0, *, occlude: bool = False, seed: int = 0,
+                    size: tuple[int, int] = (W, H), corners=SYN_CORNERS) -> Scenario4:
     rng = np.random.default_rng(seed)
-    court = Court(np.array(SYN_CORNERS, dtype=np.float32))
+    court = Court(np.array(corners, dtype=np.float32))
     n = int(DURATION_S * fps)
     ts = np.arange(n) / fps
     pm = {s: np.array([_pos(s, t, occlude) for t in ts]) for s in BASE_M}
@@ -130,19 +134,20 @@ def build_scenario4(fps: float = 30.0, *, occlude: bool = False, seed: int = 0) 
         dets = [make_det(k, i) for k in (1, 2, 3, 4, 9)]
         detections.append([dets[j] for j in rng.permutation(len(dets))])
 
-    meta = VideoMeta(W, H, float(fps), n, 0.0, 1.0)
+    meta = VideoMeta(size[0], size[1], float(fps), n, 0.0, 1.0)
     return Scenario4(court, meta, slots, detections, ShuttleData(float(fps), sx, sy, vis), true_shots)
 
 
 def write_video4(path: Path, sc: Scenario4) -> None:
     """Vẽ video giả (sân + người + cầu) khớp với kịch bản, để test đọc/ghi video."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), sc.meta.fps, (W, H))
+    w, h = sc.meta.width, sc.meta.height
+    vw = cv2.VideoWriter(str(path), cv2.VideoWriter_fourcc(*"mp4v"), sc.meta.fps, (w, h))
     corners = sc.court.to_px([[0, 0], [COURT_W, 0], [COURT_W, COURT_L], [0, COURT_L]]).astype(np.int32)
     net = sc.court.to_px([[0, COURT_L / 2], [COURT_W, COURT_L / 2]]).astype(np.int32)
     colors = {1: (40, 40, 220), 2: (40, 200, 220), 3: (220, 120, 40), 4: (200, 60, 160)}
     for i in range(sc.meta.n_frames):
-        img = np.full((H, W, 3), (70, 110, 70), np.uint8)
+        img = np.full((h, w, 3), (70, 110, 70), np.uint8)
         cv2.fillPoly(img, [corners], (60, 90, 150))
         cv2.polylines(img, [corners], True, (255, 255, 255), 3)
         cv2.line(img, tuple(net[0]), tuple(net[1]), (240, 240, 240), 4)
@@ -198,3 +203,44 @@ class FakeShuttleDetector:
 
     def close(self) -> None:
         self.closed = True
+
+
+def _rot90(xy: np.ndarray, old_h: int) -> np.ndarray:
+    """Xoay điểm ảnh 90 độ theo chiều kim đồng hồ: (x, y) -> (old_h - y, x)."""
+    xy = np.asarray(xy, dtype=float)
+    out = np.empty_like(xy)
+    out[..., 0], out[..., 1] = old_h - xy[..., 1], xy[..., 0]
+    return out
+
+
+def _rot_box(box: np.ndarray, old_h: int) -> np.ndarray:
+    pts = _rot90(np.array([[box[0], box[1]], [box[2], box[1]], [box[2], box[3]], [box[0], box[3]]]), old_h)
+    return np.array([pts[:, 0].min(), pts[:, 1].min(), pts[:, 0].max(), pts[:, 1].max()])
+
+
+def rotate_scenario4(sc: Scenario4, turns: int = 1) -> Scenario4:
+    """Quay cảnh `turns` lần 90 độ theo chiều kim đồng hồ (mô phỏng tệp lưu nghiêng). Toạ độ sân (mét) không đổi."""
+    for _ in range(turns % 4):
+        sc = _rotate_once(sc)
+    return sc
+
+
+def _rotate_once(sc: Scenario4) -> Scenario4:
+    h = sc.meta.height
+    court = Court(_rot90(sc.court.corners_px, h).astype(np.float32))
+    slots = {}
+    for k, t in sc.slots.items():
+        slots[k] = SlotTrack(t.slot, t.near_side, np.array([_rot_box(b, h) for b in t.bbox]), _rot90(t.foot_px, h),
+                             t.foot_m, _rot90(t.wrists, h), t.conf, t.ambiguous)
+    dets = []
+    for frame in sc.detections:
+        row = []
+        for d in frame:
+            kp = d.keypoints.copy()
+            kp[:, :2] = _rot90(kp[:, :2], h)
+            row.append(PersonDetection(_rot_box(d.bbox, h), kp, d.appearance))
+        dets.append(row)
+    xy = _rot90(np.stack([sc.shuttle.x, sc.shuttle.y], axis=1), h)
+    shuttle = ShuttleData(sc.shuttle.fps, xy[:, 0], xy[:, 1], sc.shuttle.visible)
+    meta = VideoMeta(sc.meta.height, sc.meta.width, sc.meta.fps, sc.meta.n_frames, 0.0, sc.meta.scale)
+    return Scenario4(court, meta, slots, dets, shuttle, sc.true_shots)
