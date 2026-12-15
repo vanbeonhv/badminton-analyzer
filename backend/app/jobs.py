@@ -26,6 +26,21 @@ def valid_id(job_id: str) -> bool:
     return bool(ID_RE.match(job_id))
 
 
+def _retry_locked(fn, attempts: int = 40, delay: float = 0.01):
+    """Thử lại khi Windows báo PermissionError vì file đang bị mở ở luồng khác.
+
+    Trên Windows, os.replace thất bại nếu meta.json đang được đọc (vd API poll trạng thái), còn đọc thất bại
+    nếu đúng lúc file đang bị thay. Cả hai chỉ kéo dài vài ms, nên chờ ngắn rồi thử lại (tối đa ~2 giây).
+    """
+    for i in range(attempts):
+        try:
+            return fn()
+        except PermissionError:
+            if i == attempts - 1:
+                raise
+            time.sleep(delay * min(i + 1, 5))
+
+
 class JobStore:
     def __init__(self, root: Path):
         self.root = root
@@ -40,29 +55,29 @@ class JobStore:
     def read(self, job_id: str) -> dict | None:
         p = self.dir(job_id) / "meta.json"
         try:
-            return json.loads(p.read_text(encoding="utf-8"))
+            return json.loads(_retry_locked(lambda: p.read_text(encoding="utf-8")))
         except (FileNotFoundError, json.JSONDecodeError):
             return None
+
+    def _write(self, job_id: str, meta: dict) -> None:
+        """Ghi nguyên tử (gọi khi đang giữ self.lock)."""
+        p = self.dir(job_id) / "meta.json"
+        tmp = p.with_suffix(".tmp")
+        tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
+        _retry_locked(lambda: os.replace(tmp, p))
 
     def update(self, job_id: str, **fields) -> dict:
         with self.lock:
             meta = self.read(job_id) or {}
             meta.update(fields)
-            p = self.dir(job_id) / "meta.json"
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, p)
+            self._write(job_id, meta)
             return meta
 
     def add_log(self, job_id: str, line: str) -> None:
         with self.lock:
             meta = self.read(job_id) or {}
-            logs = (meta.get("logs") or [])[-(MAX_LOG - 1):] + [line]
-            meta["logs"] = logs
-            p = self.dir(job_id) / "meta.json"
-            tmp = p.with_suffix(".tmp")
-            tmp.write_text(json.dumps(meta, ensure_ascii=False), encoding="utf-8")
-            os.replace(tmp, p)
+            meta["logs"] = (meta.get("logs") or [])[-(MAX_LOG - 1):] + [line]
+            self._write(job_id, meta)
 
     def list(self, limit: int = 30) -> list[dict]:
         out = []
