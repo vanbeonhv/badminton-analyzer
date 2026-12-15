@@ -3,8 +3,9 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { COURT_CORNERS, COURT_L, COURT_W, Pt, apply, homography } from "@/lib/homography";
 
 const NAMES = ["xa-trái", "xa-phải", "gần-phải", "gần-trái"];
-// Vùng xám quanh video, tính theo tỉ lệ kích thước video mỗi phía. Backend nhận góc lệch tới 50% ra ngoài khung.
-const PAD = 0.25;
+// Vùng xám quanh video, theo tỉ lệ kích thước video. Phía dưới rộng nhất: camera ở góc sân thường để góc gần
+// nằm xa dưới đáy khung. Backend nhận góc lệch tới 100% kích thước khung mỗi phía.
+const PAD = { side: 0.4, top: 0.25, bottom: 0.75 };
 const MAX_CANVAS_W = 1800; // độ phân giải vẽ tối đa, đủ nét mà không nặng
 const LOUPE = 0.2; // đường kính kính lúp theo chiều rộng canvas
 const ZOOM = 3;
@@ -57,9 +58,9 @@ export default function Calibrator({ imageUrl, onChange }: Props) {
   const geom = useCallback(() => {
     const img = imgRef.current!;
     const w = img.naturalWidth, h = img.naturalHeight;
-    const ox = w * PAD, oy = h * PAD;
+    const ox = w * PAD.side, oy = h * PAD.top, ob = h * PAD.bottom;
     const k = Math.min(1, MAX_CANVAS_W / (w + 2 * ox));
-    return { w, h, ox, oy, k, cw: Math.round((w + 2 * ox) * k), ch: Math.round((h + 2 * oy) * k) };
+    return { w, h, ox, oy, ob, k, cw: Math.round((w + 2 * ox) * k), ch: Math.round((h + oy + ob) * k) };
   }, []);
 
   const draw = useCallback(() => {
@@ -142,7 +143,7 @@ export default function Calibrator({ imageUrl, onChange }: Props) {
     const cv = canvasRef.current!, r = cv.getBoundingClientRect(), g = geom();
     const cx = ((e.clientX - r.left) / r.width) * g.cw, cy = ((e.clientY - r.top) / r.height) * g.ch;
     const x = cx / g.k - g.ox, y = cy / g.k - g.oy;
-    return [Math.min(Math.max(x, -g.ox), g.w + g.ox), Math.min(Math.max(y, -g.oy), g.h + g.oy)];
+    return [Math.min(Math.max(x, -g.ox), g.w + g.ox), Math.min(Math.max(y, -g.oy), g.h + g.ob)];
   };
 
   const onDown = (e: React.PointerEvent) => {

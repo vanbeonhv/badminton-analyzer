@@ -54,14 +54,20 @@ class Court:
         return Court(np.array(list(data), dtype=np.float32))
 
 
+CORNER_OUTSIDE = 1.0
+
+
 def validate_corners(corners: list[list[float]], width: int, height: int) -> str | None:
     """Trả về chuỗi lỗi (tiếng Việt) nếu 4 góc không hợp lệ, ngược lại None."""
     if len(corners) != 4 or any(len(c) != 2 for c in corners):
         return "Cần đúng 4 góc sân."
     pts = np.array(corners, dtype=np.float32)
-    if (pts[:, 0] < -width * 0.5).any() or (pts[:, 0] > width * 1.5).any():
+    # Góc được nằm ngoài khung tới CORNER_OUTSIDE lần kích thước khung mỗi phía: camera ở góc sân, ngang ngực,
+    # thường để góc gần nằm xa dưới đáy khung. Màn chọn góc cho bấm trong đúng giới hạn này.
+    m = CORNER_OUTSIDE
+    if (pts[:, 0] < -width * m).any() or (pts[:, 0] > width * (1 + m)).any():
         return "Tọa độ góc nằm quá xa khung hình."
-    if (pts[:, 1] < -height * 0.5).any() or (pts[:, 1] > height * 1.5).any():
+    if (pts[:, 1] < -height * m).any() or (pts[:, 1] > height * (1 + m)).any():
         return "Tọa độ góc nằm quá xa khung hình."
     area = cv2.contourArea(pts)
     if area < 0.02 * width * height:
