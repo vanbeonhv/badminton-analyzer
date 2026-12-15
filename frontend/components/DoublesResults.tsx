@@ -21,8 +21,11 @@ export default function DoublesResults({ id, data }: { id: string; data: Doubles
 
   return (
     <div className="stack">
-      <video ref={vref} src={api.sourceUrl(id)} controls playsInline className="player" />
-      <p className="muted">{data.stats.total_shots} cú đánh · {data.stats.rallies.length} pha cầu</p>
+      <video ref={vref} src={data.has_video ? api.videoUrl(id) : api.sourceUrl(id)} controls playsInline className="player" />
+      <div className="row">
+        {data.has_video && <a className="btn" href={api.videoUrl(id, true)}>Tải video về</a>}
+        <span className="muted">{data.stats.total_shots} cú đánh · {data.stats.rallies.length} pha cầu</span>
+      </div>
 
       {[["Phía gần camera", ["1", "2"]], ["Phía xa camera", ["3", "4"]]].map(([label, pair]) => (
         <div key={label as string} className="stack">

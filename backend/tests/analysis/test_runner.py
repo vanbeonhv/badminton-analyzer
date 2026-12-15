@@ -55,6 +55,17 @@ def test_full_run_writes_all_artifacts(tmp_path):
     assert shots[0]["type"] == "serve"
     assert "Anh Tú" in (out / "stats.json").read_text(encoding="utf-8")  # UTF-8 thật, không escape
 
+    # video kết quả: H.264 phát được, đủ frame, ở độ phân giải xử lý
+    import cv2
+    meta = probe_video(req.video, req.rotation_deg)
+    cap = cv2.VideoCapture(str(out / "overlay.mp4"))
+    assert cap.isOpened()
+    got = (int(cap.get(cv2.CAP_PROP_FRAME_WIDTH)), int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT)),
+           int(cap.get(cv2.CAP_PROP_FRAME_COUNT)))
+    cap.release()
+    assert got == (*meta.proc_size, meta.n_frames)
+    assert not (out / "overlay.raw.mp4").exists()  # file tạm đã dọn
+
 
 def test_second_run_skips_completed_stages(tmp_path):
     sc = build_scenario4()
@@ -83,7 +94,7 @@ def test_start_stage_shots_recomputes_only_shots_and_stats(tmp_path):
 def test_unknown_start_stage_rejected(tmp_path):
     _, req, sh, pe, job = _setup(tmp_path)
     with pytest.raises(ValueError):
-        _run(job, req, sh, pe, start_stage="render")
+        _run(job, req, sh, pe, start_stage="khong_co")  # "render" giờ là giai đoạn thật
 
 
 def test_partial_artifact_is_not_done(tmp_path):

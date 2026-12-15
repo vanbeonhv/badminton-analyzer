@@ -15,6 +15,7 @@ from .court_stage import court_model, crop_roi, person_roi
 from .identity import assign_slots
 from .params import AnalysisParams
 from .person_detector import PersonDetection, PersonPoseDetector, load_persons, save_persons
+from .render_doubles import render_doubles
 from .schema import (CourtData, Rally, Shot, ShuttleData, SlotTrack, read_artifact, write_artifact)
 from .shot_types import apply_types
 from .shots import detect_shots
@@ -23,13 +24,16 @@ from .stats import compute_stats
 from .video_io import iter_frames, probe_video
 from .court_stage import build_court_data
 
-STAGES = ("court", "shuttle", "persons", "identity", "shots", "stats")
+STAGES = ("court", "shuttle", "persons", "identity", "shots", "stats", "render")
+OVERLAY = "overlay.mp4"
 _FILES = {
     "court": ("court.json",), "shuttle": ("shuttle.json",), "persons": ("persons.npz",),
     "identity": ("tracks.json",), "shots": ("shots.json", "rallies.json"), "stats": ("stats.json",),
+    "render": (OVERLAY,),
 }
-# Tỉ trọng tiến độ: hai giai đoạn dùng mô hình chiếm gần hết thời gian.
-_WEIGHT = {"court": 0.02, "shuttle": 0.43, "persons": 0.40, "identity": 0.06, "shots": 0.06, "stats": 0.03}
+# Tỉ trọng tiến độ: hai giai đoạn dùng mô hình chiếm gần hết thời gian, dựng video đứng thứ ba.
+_WEIGHT = {"court": 0.02, "shuttle": 0.39, "persons": 0.36, "identity": 0.05, "shots": 0.05, "stats": 0.03,
+           "render": 0.10}
 _START = {s: sum(_WEIGHT[t] for t in STAGES[:i]) for i, s in enumerate(STAGES)}
 
 
@@ -192,4 +196,18 @@ def run_analysis(
         write_artifact(out / "stats.json", {"stats": stats})
         _mark(done, "stats")
         finish("stats")
+    step("stats", 1.0, "Đã tính thống kê")
+
+    # 7. Dựng video kết quả
+    if needed("render"):
+        begin("render")
+        step("render", 0.0, "Dựng video")
+        render_doubles(
+            req.video, meta, load_court(), ShuttleData.from_dict(read_artifact(out / "shuttle.json")),
+            load_tracks(), [Shot.from_dict(s) for s in read_artifact(out / "shots.json")["shots"]],
+            [Rally.from_dict(r) for r in read_artifact(out / "rallies.json")["rallies"]],
+            names, out / OVERLAY, lambda f: step("render", f, "Dựng video"), p,
+        )
+        _mark(done, "render")
+        finish("render", meta.n_frames)
     progress(1.0, "Hoàn tất")

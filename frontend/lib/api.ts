@@ -75,6 +75,7 @@ export interface DoublesResult {
     total_shots: number;
     note: string;
   };
+  has_video?: boolean;
 }
 
 export type StartBody =

@@ -174,6 +174,7 @@ def get_analysis(job_id: str):
             "shots": read_artifact(d / "shots.json")["shots"],
             "rallies": read_artifact(d / "rallies.json")["rallies"],
             "stats": read_artifact(d / "stats.json")["stats"],
+            "has_video": (d / "overlay.mp4").exists(),  # job cũ (trước khi có giai đoạn dựng) không có
         }
     except FileNotFoundError:
         raise HTTPException(409, "Kết quả phân tích đôi chưa sẵn sàng") from None
@@ -200,7 +201,8 @@ def get_source(job_id: str):
 @app.get("/api/jobs/{job_id}/video")
 def get_video(job_id: str, download: bool = False):
     meta = _job_or_404(job_id)
-    p = store.dir(job_id) / "overlay.mp4"
+    # đánh đôi dựng video trong thư mục analysis/ (giai đoạn "render" của runner)
+    p = store.dir(job_id) / ("analysis" if meta.get("mode") == "doubles" else "") / "overlay.mp4"
     if meta["status"] != "done" or not p.exists():
         raise HTTPException(409, "Video chưa sẵn sàng")
     return FileResponse(p, media_type="video/mp4",

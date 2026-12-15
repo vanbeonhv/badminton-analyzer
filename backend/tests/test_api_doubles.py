@@ -72,7 +72,11 @@ def test_doubles_full_flow(client, demo4_video):
 
     tr = client.get(f"/api/jobs/{jid}/analysis/tracks")
     assert tr.status_code == 200 and sorted(tr.json()["tracks"]) == ["1", "2", "3", "4"]
-    assert client.get(f"/api/jobs/{jid}/video").status_code == 409  # chưa có video kết xuất (Dự án 3)
+    assert data["has_video"] is True
+    vid = client.get(f"/api/jobs/{jid}/video")  # video đã dựng (giai đoạn render)
+    assert vid.status_code == 200 and vid.headers["content-type"] == "video/mp4" and len(vid.content) > 1000
+    dl = client.get(f"/api/jobs/{jid}/video?download=true")
+    assert "attachment" in dl.headers.get("content-disposition", "")
     assert client.get(f"/api/jobs/{jid}/result").status_code == 409
     src = client.get(f"/api/jobs/{jid}/source")  # video gốc đã chuẩn hoá, để trang kết quả đôi phát và tua
     assert src.status_code == 200 and src.headers["content-type"] == "video/mp4" and len(src.content) > 1000
