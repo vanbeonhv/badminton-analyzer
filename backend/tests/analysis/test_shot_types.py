@@ -89,7 +89,7 @@ def test_compute_features_last_shot_has_no_flight():
 def test_apply_types_serve_first_and_respects_deleted_and_user_edits():
     sc, shots = _scenario_shots()
     shots[3].deleted = True
-    shots[4].type, shots[4].source = "lift", "user"
+    shots[4].type, shots[4].source = "lift", "manual"
     out = apply_types(shots, sc.shuttle, sc.slots, sc.court, sc.meta, P)
     assert len(out) == len(shots)
     first_ids = {1, 8}  # đầu hai pha cầu (7 + 5 cú)
@@ -97,6 +97,6 @@ def test_apply_types_serve_first_and_respects_deleted_and_user_edits():
         if s.id in first_ids:
             assert s.type == "serve"
     assert out[3].deleted and out[3].type == "auto"
-    assert out[4].type == "lift" and out[4].source == "user"
+    assert out[4].type == "lift" and out[4].source == "manual"
     assert all(s.type in {"serve", "smash", "lift", "drop", "net", "drive", "auto"} for s in out)
     assert not any(np.isnan(s.t) for s in out)

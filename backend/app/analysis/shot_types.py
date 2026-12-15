@@ -114,13 +114,13 @@ def apply_types(
     shots: list[Shot], shuttle: ShuttleData, tracks: dict[int, SlotTrack], court: Court, meta: VideoMeta,
     p: AnalysisParams,
 ) -> list[Shot]:
-    """Ghi `type` cho mọi cú chưa xoá. Cú người dùng đã sửa tay (source="user") được giữ nguyên."""
+    """Ghi `type` cho mọi cú chưa xoá. Cú người dùng đã sửa tay (source="manual") được giữ nguyên."""
     live = [s for s in shots if not s.deleted]
     nxt = {a.id: b for a, b in zip(live, live[1:]) if a.rally == b.rally}
     firsts = {s.id for i, s in enumerate(live) if i == 0 or live[i - 1].rally != s.rally}
     out = []
     for s in shots:
-        if s.deleted or s.source == "user":
+        if s.deleted or s.source == "manual":
             out.append(s)
             continue
         feats = compute_features(s, nxt.get(s.id), shuttle, tracks, court, meta, first_in_rally=s.id in firsts)
