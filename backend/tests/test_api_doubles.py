@@ -104,8 +104,9 @@ def test_doubles_rejects_bad_corners_and_rotation(client, demo4_video):
     assert client.post(f"/api/jobs/{jid}/start", json={"corners": small, "mode": "doubles", "slot_names": names}).status_code == 422
     from app.pipeline.synthetic import SYN_CORNERS
 
-    # xoay 90 độ: góc được kiểm tra trong khung đã xoay (720x1280), nên x quá 2 lần chiều rộng mới bị loại
-    wide = [[x * 1.5, y] for x, y in SYN_CORNERS]  # x tới 1635 > 2 x 720
+    # xoay 90 độ: góc được kiểm tra trong khung đã xoay (720x1280); x quá 2,5 lần chiều rộng thì bị loại,
+    # còn với khung chưa xoay (rộng 1280) thì cùng bộ góc này vẫn hợp lệ
+    wide = [[x * 2, y] for x, y in SYN_CORNERS]  # x tới 2180 > 2,5 x 720
     r = client.post(f"/api/jobs/{jid}/start", json={"corners": wide, "mode": "doubles", "slot_names": names,
                                                     "rotation_deg": 90})
     assert r.status_code == 422

@@ -54,7 +54,7 @@ class Court:
         return Court(np.array(list(data), dtype=np.float32))
 
 
-CORNER_OUTSIDE = 1.0
+CORNER_OUTSIDE = 1.5
 
 
 def validate_corners(corners: list[list[float]], width: int, height: int) -> str | None:
