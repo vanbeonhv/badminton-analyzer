@@ -47,13 +47,13 @@ def main(argv: list[str] | None = None) -> int:
         out = args.out or args.video.with_name(args.video.stem + "_analysis")
         req = AnalysisRequest(args.video, corners, args.rotation, names)
         if args.fake:
-            from .court_stage import build_court_data
+            from .court_stage import build_court_data, person_roi
             from .synthetic4 import FakePersonDetector, FakeShuttleDetector, build_scenario4
             from .video_io import probe_video
 
             sc = build_scenario4()
             meta = probe_video(args.video, args.rotation)
-            roi = build_court_data(corners, args.rotation, (meta.width, meta.height)).roi
+            roi = person_roi(build_court_data(corners, args.rotation, (meta.width, meta.height)))
             shuttle, persons = FakeShuttleDetector(sc), FakePersonDetector(sc, roi, meta.scale)
         else:
             from .person_detector import RtmlibDetector

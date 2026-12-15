@@ -53,3 +53,18 @@ def crop_roi(frame: np.ndarray, roi: tuple[int, int, int, int], scale: float) ->
 def roi_to_full(xy: np.ndarray, roi: tuple[int, int, int, int], scale: float) -> np.ndarray:
     """Toạ độ trong ảnh đã cắt (đã thu nhỏ) -> pixel gốc của khung đầy đủ."""
     return (np.asarray(xy, dtype=float) + _origin(roi, scale)) / scale
+
+
+PERSON_HEAD_RATIO = 0.5
+
+
+def person_roi(data: CourtData, head_ratio: float = PERSON_HEAD_RATIO) -> tuple[int, int, int, int]:
+    """ROI cho phát hiện người: như ROI cầu nhưng mép trên chỉ cao hơn biên xa `head_ratio` x chiều cao sân trong ảnh.
+
+    ROI cầu giữ tới mép khung (cầu bay cao), còn nếu cho cả khán đài vào thì detector người tìm thấy hàng trăm
+    khán giả và pose chạy chậm gấp nhiều lần. Nửa chiều cao sân đủ cho đầu và cú bật nhảy của người phía xa.
+    """
+    ys = np.asarray(data.corners_px, dtype=float)[:, 1]
+    top = int(max(0, np.floor(ys.min() - head_ratio * (ys.max() - ys.min()))))
+    x0, _, x1, y1 = data.roi
+    return (x0, min(top, y1 - MIN_ROI_SIDE), x1, y1)

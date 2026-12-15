@@ -65,3 +65,21 @@ def test_roi_includes_airspace_above_court():
     d = build_court_data(corners, 0.0, (3840, 2160))
     assert d.roi[1] == 0
     assert d.roi[3] == 2160 and d.roi[0] == 0
+
+
+def test_person_roi_excludes_stands_but_keeps_far_players_heads():
+    from app.analysis.court_stage import person_roi
+
+    corners = [[663, 530], [1298, 530], [1553, 987], [405, 987]]  # sân trong bản phát sóng 1920x1080
+    d = build_court_data(corners, 0.0, (1920, 1080))
+    x0, y0, x1, y1 = person_roi(d)
+    assert (x0, x1, y1) == (d.roi[0], d.roi[2], d.roi[3])  # cùng chiều ngang và đáy với ROI cầu
+    assert 530 - 0.6 * 457 <= y0 <= 530 - 0.4 * 457  # chừa ~nửa chiều cao sân cho đầu/cú nhảy người phía xa
+    assert d.roi[1] == 0  # ROI cầu vẫn giữ khoảng không phía trên
+
+
+def test_person_roi_never_negative():
+    from app.analysis.court_stage import person_roi
+
+    d = build_court_data(SYN_CORNERS, 0.0, (1280, 720))
+    assert person_roi(d)[1] >= 0

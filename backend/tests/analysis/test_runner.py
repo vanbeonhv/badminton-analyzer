@@ -4,7 +4,7 @@ import os
 import numpy as np
 import pytest
 
-from app.analysis.court_stage import build_court_data
+from app.analysis.court_stage import build_court_data, person_roi
 from app.analysis.runner import STAGES, AnalysisRequest, run_analysis
 from app.analysis.schema import read_artifact
 from app.analysis.synthetic4 import (PORTRAIT_CORNERS, PORTRAIT_SIZE, FakePersonDetector, FakeShuttleDetector,
@@ -24,7 +24,7 @@ def _setup(tmp_path, sc=None, rotation=0.0, stored=None):
     corners = sc.court.corners_px.tolist()
     court = build_court_data(corners, rotation, (meta.width, meta.height))
     req = AnalysisRequest(video, corners, rotation, dict(NAMES), 65.0)
-    return video, req, FakeShuttleDetector(sc), FakePersonDetector(sc, court.roi, meta.scale), tmp_path / "job"
+    return video, req, FakeShuttleDetector(sc), FakePersonDetector(sc, person_roi(court), meta.scale), tmp_path / "job"
 
 
 def _run(job, req, shuttle, persons, **kw):
@@ -36,7 +36,7 @@ def _run(job, req, shuttle, persons, **kw):
 def _fresh(sc, req):
     meta = probe_video(req.video, req.rotation_deg)
     court = build_court_data(req.corners_px, req.rotation_deg, (meta.width, meta.height))
-    return FakeShuttleDetector(sc), FakePersonDetector(sc, court.roi, meta.scale)
+    return FakeShuttleDetector(sc), FakePersonDetector(sc, person_roi(court), meta.scale)
 
 
 def test_full_run_writes_all_artifacts(tmp_path):
@@ -124,7 +124,7 @@ def test_detectors_closed_between_stages(tmp_path):
 
     meta = probe_video(req.video)
     court = build_court_data(req.corners_px, 0.0, (meta.width, meta.height))
-    probe = Probe(sc, court.roi, meta.scale)
+    probe = Probe(sc, person_roi(court), meta.scale)
     _run(job, req, sh, probe)
     assert seen["shuttle_closed_when_persons_start"] is True
     assert sh.closed and probe.closed
@@ -185,10 +185,30 @@ def test_landscape_stored_video_with_rotation_90(tmp_path):
 
     meta = probe_video(video, 90.0)
     court = build_court_data(req.corners_px, 90.0, (meta.width, meta.height))
-    probe = Probe(sc, court.roi, meta.scale)
+    probe = Probe(sc, person_roi(court), meta.scale)
     _run(job, req, sh, probe)
-    x0, y0, x1, y1 = court.roi
+    x0, y0, x1, y1 = person_roi(court)
     assert seen["shape"][:2] == (y1 - y0, x1 - x0)  # runner cắt ROI trên khung ĐÃ xoay đứng
     assert read_artifact(job / "analysis" / "court.json")["court"]["frame_size"] == [720, 1280]
     _tracks_inside(job, (720, 1280))
     assert len(read_artifact(job / "analysis" / "shots.json")["shots"]) == 12
+
+
+def test_person_stage_crops_person_roi_not_airspace(tmp_path):
+    corners = [[480.0, 430.0], [800.0, 430.0], [1000.0, 700.0], [280.0, 700.0]]  # sân thấp, nhiều khoảng trống phía trên
+    sc = build_scenario4(corners=corners)
+    video, req, sh, _, job = _setup(tmp_path, sc)
+    meta = probe_video(video)
+    court = build_court_data(corners, 0.0, (meta.width, meta.height))
+    proi = person_roi(court)
+    assert proi[1] > court.roi[1] == 0
+    seen = {}
+
+    class Probe(FakePersonDetector):
+        def detect(self, frame):
+            seen.setdefault("shape", frame.shape)
+            return super().detect(frame)
+
+    _run(job, req, sh, Probe(sc, proi, meta.scale))
+    assert seen["shape"][:2] == (proi[3] - proi[1], proi[2] - proi[0])
+    _tracks_inside(job, (1280, 720))

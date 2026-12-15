@@ -21,7 +21,7 @@ def make_detectors(
 
         return TrackNetV3Detector(), RtmlibDetector()
 
-    from .court_stage import build_court_data
+    from .court_stage import build_court_data, person_roi
     from .synthetic4 import FakePersonDetector, FakeShuttleDetector, build_scenario4
 
     meta = probe_video(video, rotation_deg)
@@ -30,5 +30,5 @@ def make_detectors(
         raise ValueError(f"Chế độ mock cần video giả lập đúng {sc.meta.n_frames} frame, video này có {meta.n_frames}")
     if corners is None:
         raise ValueError("Chế độ mock cần 4 góc sân để dựng ROI")
-    roi = build_court_data(corners, rotation_deg, (meta.width, meta.height)).roi
+    roi = person_roi(build_court_data(corners, rotation_deg, (meta.width, meta.height)))
     return FakeShuttleDetector(sc), FakePersonDetector(sc, roi, meta.scale)

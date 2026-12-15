@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
-from .court_stage import court_model, crop_roi
+from .court_stage import court_model, crop_roi, person_roi
 from .identity import assign_slots
 from .params import AnalysisParams
 from .person_detector import PersonDetection, PersonPoseDetector, load_persons, save_persons
@@ -114,12 +114,13 @@ def run_analysis(
     # 3. Người
     if needed("persons"):
         court = load_court()
+        proi = person_roi(court)  # không lấy khán đài: nhanh hơn nhiều, người chơi vẫn đủ
         frames_dets: list[list[PersonDetection]] = []
         step("persons", 0.0, "Phát hiện người chơi")
         try:
             for i, frame in enumerate(iter_frames(req.video, meta)):
-                dets = person_detector.detect(crop_roi(frame, court.roi, meta.scale))
-                frames_dets.append([d.to_full(court.roi, meta.scale) for d in dets])
+                dets = person_detector.detect(crop_roi(frame, proi, meta.scale))
+                frames_dets.append([d.to_full(proi, meta.scale) for d in dets])
                 if i % 10 == 0:
                     step("persons", min(1.0, (i + 1) / max(meta.n_frames, 1)), "Phát hiện người chơi")
         finally:
