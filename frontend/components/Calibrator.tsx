@@ -6,6 +6,8 @@ const NAMES = ["xa-trái", "xa-phải", "gần-phải", "gần-trái"];
 // Vùng xám quanh video, tính theo tỉ lệ kích thước video mỗi phía. Backend nhận góc lệch tới 50% ra ngoài khung.
 const PAD = 0.25;
 const MAX_CANVAS_W = 1800; // độ phân giải vẽ tối đa, đủ nét mà không nặng
+const LOUPE = 0.2; // đường kính kính lúp theo chiều rộng canvas
+const ZOOM = 3;
 
 // Các vạch của sân đôi (mét, gốc ở góc xa-trái): [x1, y1, x2, y2]
 const MID = COURT_L / 2;
@@ -34,6 +36,7 @@ export default function Calibrator({ imageUrl, onChange }: Props) {
   const [loaded, setLoaded] = useState(false);
   const [failed, setFailed] = useState(false);
   const [full, setFull] = useState(false);
+  const [cursor, setCursor] = useState<Pt | null>(null); // vị trí con trỏ (pixel canvas) khi đang đặt/kéo điểm
 
   useEffect(() => {
     const img = new Image();
@@ -94,14 +97,43 @@ export default function Calibrator({ imageUrl, onChange }: Props) {
     }
     pts.forEach((p, i) => {
       const [x, y] = T(p), r = 11 * s;
-      ctx.fillStyle = i === drag ? "#ff8a3d" : "#ffd33d";
+      if (i === drag) {
+        // Điểm đang kéo: vòng rỗng để nhìn xuyên xuống góc vạch, số đẩy lên trên
+        ctx.strokeStyle = "#ff8a3d"; ctx.lineWidth = 2 * s;
+        ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+        ctx.fillStyle = "#ff8a3d"; ctx.font = `bold ${13 * s}px sans-serif`;
+        ctx.textAlign = "center"; ctx.textBaseline = "middle";
+        ctx.fillText(String(i + 1), x, y - r - 9 * s);
+        return;
+      }
+      ctx.fillStyle = "#ffd33d";
       ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
       ctx.lineWidth = 2 * s; ctx.strokeStyle = "#111"; ctx.stroke();
       ctx.fillStyle = "#111"; ctx.font = `bold ${13 * s}px sans-serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
       ctx.fillText(String(i + 1), x, y + 0.5 * s);
     });
-  }, [pts, drag, geom]);
+
+    // Kính lúp: phóng to quanh con trỏ để đặt góc trúng mép vạch, đặt ở góc trên phía không có con trỏ.
+    if (cursor && (drag !== null || pts.length < 4)) {
+      const snap = document.createElement("canvas");
+      snap.width = g.cw; snap.height = g.ch;
+      snap.getContext("2d")!.drawImage(cv, 0, 0);
+      const d = LOUPE * g.cw, r = d / 2, src = d / ZOOM, m = 12 * s;
+      const cx = cursor[0] < g.cw / 2 ? g.cw - m - r : m + r, cy = m + r;
+      ctx.save();
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.clip();
+      ctx.fillStyle = "#262b33"; ctx.fillRect(cx - r, cy - r, d, d);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(snap, cursor[0] - src / 2, cursor[1] - src / 2, src, src, cx - r, cy - r, d, d);
+      ctx.strokeStyle = "rgba(255,90,54,0.9)"; ctx.lineWidth = 1.5 * s;
+      ctx.beginPath(); ctx.moveTo(cx - r, cy); ctx.lineTo(cx - 6 * s, cy); ctx.moveTo(cx + 6 * s, cy); ctx.lineTo(cx + r, cy);
+      ctx.moveTo(cx, cy - r); ctx.lineTo(cx, cy - 6 * s); ctx.moveTo(cx, cy + 6 * s); ctx.lineTo(cx, cy + r); ctx.stroke();
+      ctx.restore();
+      ctx.strokeStyle = "#ffd33d"; ctx.lineWidth = 3 * s;
+      ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2); ctx.stroke();
+    }
+  }, [pts, drag, geom, cursor]);
 
   useEffect(() => { if (loaded) draw(); }, [loaded, draw, full]);
 
@@ -118,15 +150,24 @@ export default function Calibrator({ imageUrl, onChange }: Props) {
     const reach = (28 / cv.getBoundingClientRect().width) * (g.cw / g.k); // 28px trên màn hình
     let hit = -1, best = reach;
     pts.forEach((q, i) => { const d = Math.hypot(q[0] - p[0], q[1] - p[1]); if (d < best) { best = d; hit = i; } });
+    setCursor(toCanvas(p));
     if (hit >= 0) { setDrag(hit); cv.setPointerCapture(e.pointerId); }
     else if (pts.length < 4) setPts([...pts, p]);
   };
+  const toCanvas = (p: Pt): Pt => {
+    const g = geom();
+    return [(p[0] + g.ox) * g.k, (p[1] + g.oy) * g.k];
+  };
   const onMove = (e: React.PointerEvent) => {
-    if (drag === null) return;
     const p = toImg(e);
+    setCursor(toCanvas(p));
+    if (drag === null) return;
     setPts(pts.map((q, i) => (i === drag ? p : q)));
   };
-  const onUp = () => setDrag(null);
+  const onUp = (e: React.PointerEvent) => {
+    setDrag(null);
+    if (e.pointerType !== "mouse") setCursor(null); // cảm ứng: nhấc tay thì ẩn kính lúp
+  };
 
   const toggleFull = () => {
     if (document.fullscreenElement) document.exitFullscreen();
@@ -146,7 +187,8 @@ export default function Calibrator({ imageUrl, onChange }: Props) {
         <button className="btn ghost" onClick={toggleFull}>{full ? "Thoát toàn màn hình" : "Toàn màn hình"}</button>
       </div>
       <div className="calib-stage">
-        <canvas ref={canvasRef} className="calib" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp} />
+        <canvas ref={canvasRef} className="calib" onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerCancel={onUp}
+          onPointerLeave={() => { if (drag === null) setCursor(null); }} />
       </div>
       <div className="row">
         <button className="btn ghost" disabled={!pts.length} onClick={() => setPts(pts.slice(0, -1))}>Xoá điểm cuối</button>
