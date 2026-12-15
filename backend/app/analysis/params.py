@@ -14,6 +14,7 @@ class AnalysisParams:
     max_gap_s: float = 0.17  # nội suy chỗ mất cầu ngắn hơn mức này
     vel_window_s: float = 0.10  # cửa sổ lấy vận tốc vào/ra
     change_thr_per_s: float = 0.105  # độ đổi vận tốc tối thiểu (tỉ lệ đường chéo ảnh, tính trên giây)
+    min_rel_change: float = 0.5  # |Δv| / tốc độ: vợt chạm đổi hướng/tốc độ rõ, đường cong phối cảnh thì không
     min_gap_s: float = 0.35  # hai cú gần nhau hơn mức này bị gộp
     merge_same_player_s: float = 0.6  # hai cú liên tiếp cùng người trong mức này bị gộp
     reach_ratio: float = 0.75  # cổ tay cách cầu < reach_ratio * chiều cao người
