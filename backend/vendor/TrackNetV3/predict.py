@@ -1,5 +1,6 @@
 import os
 import argparse
+import contextlib
 import numpy as np
 from tqdm import tqdm
 
@@ -39,6 +40,46 @@ def _prep_frames(frame_list):
     Bản gốc resize lại 8 lần/mẫu trong 16 worker (mỗi worker copy cả video) => CPU nghẽn, GPU rảnh."""
     import cv2
     return np.stack([cv2.resize(f, (WIDTH, HEIGHT), interpolation=cv2.INTER_CUBIC)[:, :, ::-1] for f in frame_list])
+
+
+def _read_resized_frames(video_file):
+    """[BW patch] Đọc video và resize từng frame ngay về (HEIGHT, WIDTH, 3) uint8 RGB, không giữ ảnh gốc trong RAM."""
+    import cv2
+    cap = cv2.VideoCapture(video_file)
+    frames = []
+    try:
+        while True:
+            ok, f = cap.read()
+            if not ok:
+                break
+            frames.append(cv2.resize(f, (WIDTH, HEIGHT), interpolation=cv2.INTER_CUBIC)[:, :, ::-1])
+    finally:
+        cap.release()
+    if not frames:
+        return np.empty((0, HEIGHT, WIDTH, 3), dtype=np.uint8)
+    return np.stack(frames)
+
+
+def _torch_load(path, map_location):
+    """[BW patch] Cho phép nạp checkpoint TrackNetV3 trên PyTorch >= 2.6 mà không cần chạy lại subprocess."""
+    try:
+        return torch.load(path, map_location=map_location, weights_only=False)
+    except TypeError:
+        return torch.load(path, map_location=map_location)
+
+
+def _autocast(dev, enabled):
+    """[BW patch] Bật FP16 trên CUDA để giảm ~40-50% VRAM và tăng tốc trên GPU bộ nhớ băng thông hẹp."""
+    if enabled and dev.type == "cuda":
+        return torch.amp.autocast(device_type="cuda", dtype=torch.float16)
+    return contextlib.nullcontext()
+
+
+def _to_input_tensor(x, dev):
+    """[BW patch] Chuyển batch (uint8 0..255 hoặc float 0..1) sang float32 [0, 1] trên thiết bị."""
+    if x.dtype == torch.uint8:
+        return x.to(dev, non_blocking=True).float().div_(255.0)
+    return x.to(dev, dtype=torch.float32, non_blocking=True)
 
 # -----------------------------------------------------------------------------
 # PyTorch inference device
@@ -128,7 +169,11 @@ if __name__ == '__main__':
     parser.add_argument('--large_video', action='store_true', default=False, help='whether to process large video')
     parser.add_argument('--output_video', action='store_true', default=False, help='whether to output video with predicted trajectory')
     parser.add_argument('--traj_len', type=int, default=8, help='length of trajectory to draw on video')
+    parser.add_argument('--amp', action='store_true', default=False, help='[BW] run TrackNet in fp16 autocast')
+    parser.add_argument('--cudnn_benchmark', action='store_true', default=False, help='[BW] cudnn autotune')
     args = parser.parse_args()
+    if args.cudnn_benchmark:
+        torch.backends.cudnn.benchmark = True
 
     num_workers = args.batch_size if args.batch_size <= 16 else 16
     video_file = args.video_file
@@ -140,12 +185,13 @@ if __name__ == '__main__':
 
     if not os.path.exists(args.save_dir):
         os.makedirs(args.save_dir)
-    _bw_info("start", batch=args.batch_size)
+    use_fp16 = (device.type == "cuda") and (args.amp or os.environ.get("BW_TRACKNET_FP16", "1") != "0")
+    _bw_info("start", batch=args.batch_size, fp16=use_fp16)
     
     # Load model
     # Load checkpoint tensors onto the selected inference device.
     # This allows CUDA-trained checkpoints to be restored on MPS or CPU systems.
-    tracknet_ckpt = torch.load(
+    tracknet_ckpt = _torch_load(
         args.tracknet_file,
         map_location=device
     )
@@ -155,7 +201,7 @@ if __name__ == '__main__':
     tracknet.load_state_dict(tracknet_ckpt['model'])
 
     if args.inpaintnet_file:
-        inpaintnet_ckpt = torch.load(
+        inpaintnet_ckpt = _torch_load(
             args.inpaintnet_file,
             map_location=device
         )
@@ -176,28 +222,38 @@ if __name__ == '__main__':
     # Test on TrackNet
     tracknet.eval()
     seq_len = tracknet_seq_len
+    pin = device.type == "cuda"
+    checked_fp16 = False
     if args.eval_mode == 'nonoverlap':
         # Create dataset with non-overlap sampling
         if large_video:
             dataset = Video_IterableDataset(video_file, seq_len=seq_len, sliding_step=seq_len, bg_mode=bg_mode, 
                                             max_sample_num=args.max_sample_num, video_range=video_range)
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, drop_last=False)
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, drop_last=False, pin_memory=pin)
             print(f'Video length: {dataset.video_len}')
         else:
-            # Sample all frames from video
-            frame_list = generate_frames(args.video_file)
+            # Sample all frames from video (resize streaming to avoid holding full-res frames in RAM)
+            frame_arr = _read_resized_frames(args.video_file)
             dataset = Shuttlecock_Trajectory_Dataset(seq_len=seq_len, sliding_step=seq_len, data_mode='heatmap', bg_mode=bg_mode,
-                                                 frame_arr=_prep_frames(frame_list), padding=True)
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=0, drop_last=False)
+                                                 frame_arr=frame_arr, padding=True, return_uint8=True)
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=0, drop_last=False, pin_memory=pin)
 
         for step, (i, x) in enumerate(tqdm(data_loader)):
             _bw_progress("tracknet", step + 1, len(data_loader))
-            x = x.float().to(device)
+            x = _to_input_tensor(x, device)
             with torch.no_grad():
-                y_pred = tracknet(x).detach().cpu()
+                with _autocast(device, use_fp16):
+                    y_pred = tracknet(x)
+                if use_fp16 and not checked_fp16:
+                    checked_fp16 = True
+                    if torch.isnan(y_pred).any():
+                        use_fp16 = False
+                        _bw_info("fp16_fallback")
+                        y_pred = tracknet(x)
+                y_mask = (y_pred > 0.5).cpu().numpy()
             
             # Predict
-            tmp_pred = predict(i, y_pred=y_pred, img_scaler=img_scaler)
+            tmp_pred = predict(i, y_pred=y_mask, img_scaler=img_scaler)
             for key in tmp_pred.keys():
                 tracknet_pred_dict[key].extend(tmp_pred[key])
     else:
@@ -205,66 +261,77 @@ if __name__ == '__main__':
         if large_video:
             dataset = Video_IterableDataset(video_file, seq_len=seq_len, sliding_step=1, bg_mode=bg_mode,
                                             max_sample_num=args.max_sample_num, video_range=video_range)
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, drop_last=False)
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, drop_last=False, pin_memory=pin)
             video_len = dataset.video_len
             print(f'Video length: {video_len}')
             
         else:
-            # Sample all frames from video
-            frame_list = generate_frames(args.video_file)
+            # Sample all frames from video (resize streaming to avoid holding full-res frames in RAM)
+            frame_arr = _read_resized_frames(args.video_file)
             dataset = Shuttlecock_Trajectory_Dataset(seq_len=seq_len, sliding_step=1, data_mode='heatmap', bg_mode=bg_mode,
-                                                 frame_arr=_prep_frames(frame_list))
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=0, drop_last=False)
-            video_len = len(frame_list)
+                                                 frame_arr=frame_arr, return_uint8=True)
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=0, drop_last=False, pin_memory=pin)
+            video_len = len(frame_arr)
         
-        # Init prediction buffer params
+        # Init prediction buffer params on device (avoid float32 PCIe transfer & O(B^2) CPU torch.cat)
         num_sample, sample_count = video_len-seq_len+1, 0
         buffer_size = seq_len - 1
-        batch_i = torch.arange(seq_len) # [0, 1, 2, 3, 4, 5, 6, 7]
-        frame_i = torch.arange(seq_len-1, -1, -1) # [7, 6, 5, 4, 3, 2, 1, 0]
-        y_pred_buffer = torch.zeros((buffer_size, seq_len, HEIGHT, WIDTH), dtype=torch.float32)
-        weight = get_ensemble_weight(seq_len, args.eval_mode)
+        batch_i = torch.arange(seq_len, device=device) # [0, 1, 2, 3, 4, 5, 6, 7]
+        frame_i = torch.arange(seq_len-1, -1, -1, device=device) # [7, 6, 5, 4, 3, 2, 1, 0]
+        y_pred_buffer = torch.zeros((buffer_size, seq_len, HEIGHT, WIDTH), dtype=torch.float32, device=device)
+        weight = get_ensemble_weight(seq_len, args.eval_mode).to(device)
         for step, (i, x) in enumerate(tqdm(data_loader)):
             _bw_progress("tracknet", step + 1, len(data_loader))
-            x = x.float().to(device)
+            x = _to_input_tensor(x, device)
             b_size, seq_len = i.shape[0], i.shape[1]
             with torch.no_grad():
-                y_pred = tracknet(x).detach().cpu()
-            
-            y_pred_buffer = torch.cat((y_pred_buffer, y_pred), dim=0)
-            ensemble_i = torch.empty((0, 1, 2), dtype=torch.float32)
-            ensemble_y_pred = torch.empty((0, 1, HEIGHT, WIDTH), dtype=torch.float32)
+                with _autocast(device, use_fp16):
+                    y_pred = tracknet(x)
+                if use_fp16 and not checked_fp16:
+                    checked_fp16 = True
+                    if torch.isnan(y_pred).any():
+                        use_fp16 = False
+                        _bw_info("fp16_fallback")
+                        y_pred = tracknet(x)
+                y_pred = y_pred.float()
 
-            for b in range(b_size):
-                if sample_count < buffer_size:
-                    # Imcomplete buffer
-                    y_pred = y_pred_buffer[batch_i+b, frame_i].sum(0) / (sample_count+1)
-                else:
-                    # General case
-                    y_pred = (y_pred_buffer[batch_i+b, frame_i] * weight[:, None, None]).sum(0)
-                
-                ensemble_i = torch.cat((ensemble_i, i[b][0].reshape(1, 1, 2)), dim=0)
-                ensemble_y_pred = torch.cat((ensemble_y_pred, y_pred.reshape(1, 1, HEIGHT, WIDTH)), dim=0)
-                sample_count += 1
+                y_pred_buffer = torch.cat((y_pred_buffer, y_pred), dim=0)
+                out_i = []
+                out_masks = []
 
-                if sample_count == num_sample:
-                    # Last batch
-                    y_zero_pad = torch.zeros((buffer_size, seq_len, HEIGHT, WIDTH), dtype=torch.float32)
-                    y_pred_buffer = torch.cat((y_pred_buffer, y_zero_pad), dim=0)
+                for b in range(b_size):
+                    if sample_count < buffer_size:
+                        # Incomplete buffer
+                        ens = y_pred_buffer[batch_i+b, frame_i].sum(0) / (sample_count+1)
+                    else:
+                        # General case
+                        ens = (y_pred_buffer[batch_i+b, frame_i] * weight[:, None, None]).sum(0)
+                    
+                    out_i.append(i[b, 0])
+                    out_masks.append(ens > 0.5)
+                    sample_count += 1
 
-                    for f in range(1, seq_len):
-                        # Last input sequence
-                        y_pred = y_pred_buffer[batch_i+b+f, frame_i].sum(0) / (seq_len-f)
-                        ensemble_i = torch.cat((ensemble_i, i[-1][f].reshape(1, 1, 2)), dim=0)
-                        ensemble_y_pred = torch.cat((ensemble_y_pred, y_pred.reshape(1, 1, HEIGHT, WIDTH)), dim=0)
+                    if sample_count == num_sample:
+                        # Last batch
+                        y_zero_pad = torch.zeros((buffer_size, seq_len, HEIGHT, WIDTH), dtype=torch.float32, device=device)
+                        y_pred_buffer = torch.cat((y_pred_buffer, y_zero_pad), dim=0)
+
+                        for f in range(1, seq_len):
+                            # Last input sequence
+                            ens = y_pred_buffer[batch_i+b+f, frame_i].sum(0) / (seq_len-f)
+                            out_i.append(i[-1, f])
+                            out_masks.append(ens > 0.5)
+
+                ensemble_i = torch.stack(out_i, dim=0).unsqueeze(1)
+                ensemble_mask = torch.stack(out_masks, dim=0).unsqueeze(1).cpu().numpy()
+
+                # Update buffer, keep last predictions for ensemble in next iteration
+                y_pred_buffer = y_pred_buffer[-buffer_size:].detach()
 
             # Predict
-            tmp_pred = predict(ensemble_i, y_pred=ensemble_y_pred, img_scaler=img_scaler)
+            tmp_pred = predict(ensemble_i, y_pred=ensemble_mask, img_scaler=img_scaler)
             for key in tmp_pred.keys():
                 tracknet_pred_dict[key].extend(tmp_pred[key])
-
-            # Update buffer, keep last predictions for ensemble in next iteration
-            y_pred_buffer = y_pred_buffer[-buffer_size:]
 
     #assert video_len == len(tracknet_pred_dict['Frame']), 'Prediction length mismatch'
     # Test on TrackNetV3 (TrackNet + InpaintNet)
@@ -277,7 +344,8 @@ if __name__ == '__main__':
         if args.eval_mode == 'nonoverlap':
             # Create dataset with non-overlap sampling
             dataset = Shuttlecock_Trajectory_Dataset(seq_len=seq_len, sliding_step=seq_len, data_mode='coordinate', pred_dict=tracknet_pred_dict, padding=True)
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=num_workers, drop_last=False)
+            # [BW patch] num_workers=0: InpaintNet data is tiny (8x2 floats), spawning 8-16 workers on Windows wastes 15-30s
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=0, drop_last=False)
 
             for step, (i, coor_pred, inpaint_mask) in enumerate(tqdm(data_loader)):
                 _bw_progress("inpaint", step + 1, len(data_loader))
@@ -298,7 +366,8 @@ if __name__ == '__main__':
         else:
             # Create dataset with overlap sampling for temporal ensemble
             dataset = Shuttlecock_Trajectory_Dataset(seq_len=seq_len, sliding_step=1, data_mode='coordinate', pred_dict=tracknet_pred_dict)
-            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=num_workers, drop_last=False)
+            # [BW patch] num_workers=0: avoid Windows spawn overhead for tiny coordinate arrays
+            data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=0, drop_last=False)
             weight = get_ensemble_weight(seq_len, args.eval_mode)
 
             # Init buffer params
@@ -321,20 +390,19 @@ if __name__ == '__main__':
                 coor_inpaint[th_mask] = 0.
 
                 coor_inpaint_buffer = torch.cat((coor_inpaint_buffer, coor_inpaint), dim=0)
-                ensemble_i = torch.empty((0, 1, 2), dtype=torch.float32)
-                ensemble_coor_inpaint = torch.empty((0, 1, 2), dtype=torch.float32)
+                out_i = []
+                out_coor = []
                 
                 for b in range(b_size):
                     if sample_count < buffer_size:
-                        # Imcomplete buffer
-                        coor_inpaint = coor_inpaint_buffer[batch_i+b, frame_i].sum(0)
-                        coor_inpaint /= (sample_count+1)
+                        # Incomplete buffer
+                        ci = coor_inpaint_buffer[batch_i+b, frame_i].sum(0) / (sample_count+1)
                     else:
                         # General case
-                        coor_inpaint = (coor_inpaint_buffer[batch_i+b, frame_i] * weight[:, None]).sum(0)
+                        ci = (coor_inpaint_buffer[batch_i+b, frame_i] * weight[:, None]).sum(0)
                     
-                    ensemble_i = torch.cat((ensemble_i, i[b][0].view(1, 1, 2)), dim=0)
-                    ensemble_coor_inpaint = torch.cat((ensemble_coor_inpaint, coor_inpaint.view(1, 1, 2)), dim=0)
+                    out_i.append(i[b, 0])
+                    out_coor.append(ci)
                     sample_count += 1
 
                     if sample_count == num_sample:
@@ -343,10 +411,12 @@ if __name__ == '__main__':
                         coor_inpaint_buffer = torch.cat((coor_inpaint_buffer, coor_zero_pad), dim=0)
                         
                         for f in range(1, seq_len):
-                            coor_inpaint = coor_inpaint_buffer[batch_i+b+f, frame_i].sum(0)
-                            coor_inpaint /= (seq_len-f)
-                            ensemble_i = torch.cat((ensemble_i, i[-1][f].view(1, 1, 2)), dim=0)
-                            ensemble_coor_inpaint = torch.cat((ensemble_coor_inpaint, coor_inpaint.view(1, 1, 2)), dim=0)
+                            ci = coor_inpaint_buffer[batch_i+b+f, frame_i].sum(0) / (seq_len-f)
+                            out_i.append(i[-1, f])
+                            out_coor.append(ci)
+
+                ensemble_i = torch.stack(out_i, dim=0).unsqueeze(1)
+                ensemble_coor_inpaint = torch.stack(out_coor, dim=0).unsqueeze(1)
 
                 # Thresholding
                 th_mask = ((ensemble_coor_inpaint[:, :, 0] < COOR_TH) & (ensemble_coor_inpaint[:, :, 1] < COOR_TH))

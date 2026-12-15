@@ -35,7 +35,10 @@ def _info_lines(info: dict) -> list[str]:
             return ["CẢNH BÁO: TrackNetV3 đang chạy bằng CPU (PyTorch không thấy CUDA) — bước theo dõi cầu sẽ rất "
                     "chậm. Cài PyTorch bản CUDA (pip install torch --index-url https://download.pytorch.org/whl/cu124)."]
         gpu = f" ({info['gpu']}, {info.get('vram_total_gb', 0):.1f} GB VRAM)" if info.get("gpu") else ""
-        return [f"TrackNetV3 chạy trên {dev}{gpu}, batch {info.get('batch', '?')}"]
+        prec = ", fp16" if info.get("fp16") else ""
+        return [f"TrackNetV3 chạy trên {dev}{gpu}, batch {info.get('batch', '?')}{prec}"]
+    if info.get("event") == "fp16_fallback":
+        return ["CẢNH BÁO: GPU ra NaN ở FP16, tự chuyển về FP32."]
     if info.get("event") == "end" and info.get("vram_peak_gb") is not None:
         peak, total = info["vram_peak_gb"], info.get("vram_total_gb") or 0
         out = [f"TrackNetV3 VRAM đỉnh {peak:.1f}/{total:.1f} GB"]
@@ -107,6 +110,7 @@ def run_tracknet(video: Path, out_dir: Path, info: VideoInfo, log: Callable[[str
         "--save_dir", out_dir.resolve().as_posix(),
         # GPU ít VRAM (vd 2 GB) cần giảm: BW_TRACKNET_BATCH=2
         "--batch_size", os.environ.get("BW_TRACKNET_BATCH", "16"),
+        "--eval_mode", os.environ.get("BW_TRACKNET_MODE", "weight"),
     ]
     log("TrackNetV3: bắt đầu theo dõi cầu…")
     code, out = _run_streaming(cmd, config.TRACKNET_DIR, None, progress, log)
