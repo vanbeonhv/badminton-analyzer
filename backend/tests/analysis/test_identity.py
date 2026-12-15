@@ -103,3 +103,34 @@ def test_fewer_than_four_people_total():
         assert np.isnan(tr[k].foot_px).all() and (tr[k].conf == 0).all()
     for k in (1, 3):
         assert _frac_ok(tr, sc, k) >= 0.95, k
+
+
+def _lift(d, dy):
+    from app.analysis.person_detector import PersonDetection
+
+    kp = d.keypoints.copy()
+    kp[:, 1] -= dy
+    return PersonDetection(d.bbox - np.array([0, dy, 0, dy]), kp, d.appearance)
+
+
+def test_jumping_far_player_keeps_slot():
+    # Người phía xa bật nhảy đập cầu: điểm chân trên ảnh vọt lên vài chục pixel = vài mét trên sân,
+    # vượt cổng tốc độ. Nửa sân chỉ có 2 người của đội đó nên người còn lại vẫn phải thuộc slot còn trống.
+    from app.analysis.person_detector import foot_point
+
+    sc = build_scenario4()
+    jump = range(60, 70)
+    target = sc.slots[3].foot_px[60]
+    dets = [list(fr) for fr in sc.detections]
+    for i in jump:
+        j = min(range(len(dets[i])), key=lambda j: np.linalg.norm(foot_point(dets[i][j]) - sc.slots[3].foot_px[i]))
+        dets[i][j] = _lift(dets[i][j], 60)
+    lifted = sc.court.to_court([target - [0, 60]])[0]
+    assert np.hypot(*(lifted - sc.court.to_court([target])[0])) > 2.5  # đúng là vượt cổng tốc độ
+
+    tr = _run(sc, dets)
+    for i in jump:
+        assert np.linalg.norm(tr[3].foot_px[i] - (sc.slots[3].foot_px[i] - [0, 60])) < 15, i
+    for i in (60, 70):  # lúc bật lên và lúc tiếp đất là ghép ép: đánh dấu không chắc chắn
+        assert tr[3].ambiguous[i] and tr[3].conf[i] < 1.0, i
+    assert _frac_ok(tr, sc, 3, lo=70) >= 0.95 and _frac_ok(tr, sc, 4) >= 0.95

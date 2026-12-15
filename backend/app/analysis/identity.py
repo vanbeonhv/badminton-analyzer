@@ -72,6 +72,15 @@ def assign_slots(
                     if c[a, b] < BIG:
                         pairs[known[a]] = free[b]
                 free = [j for j in free if j not in pairs.values()]
+            # Nửa sân chỉ có 2 người của đội đó (người ngoài sân đã bị lọc): slot quen nào chưa ghép được thì nhận
+            # người còn lại gần nhất, dù vượt cổng tốc độ (bật nhảy làm điểm chân trên ảnh vọt đi vài mét).
+            forced: set[int] = set()
+            for s in known:
+                if s not in pairs and free:
+                    j = min(free, key=lambda j: float(np.hypot(*(feet_m[j] - state[s]["foot"]))))
+                    pairs[s] = j
+                    forced.add(s)
+                    free.remove(j)
             free.sort(key=lambda j: feet_px[j][0])  # slot chưa có chỗ: gán trái -> phải
             pairs.update(zip(fresh, free))
 
@@ -83,17 +92,18 @@ def assign_slots(
                     keep, swap = cost(sa, ja) + cost(sb, jb), cost(sa, jb) + cost(sb, ja)
                     ambiguous = swap - keep < SWAP_MARGIN_M
             for s, j in pairs.items():
+                amb = ambiguous or s in forced
                 d, t = dets[j], out[s]
                 t.bbox[i], t.foot_px[i], t.foot_m[i] = d.bbox, feet_px[j], feet_m[j]
                 for w, kp in enumerate((9, 10)):
                     if d.keypoints[kp, 2] >= KP_CONF:
                         t.wrists[i, w] = d.keypoints[kp, :2]
-                t.ambiguous[i] = ambiguous
-                t.conf[i] = 0.5 if ambiguous else 1.0
+                t.ambiguous[i] = amb
+                t.conf[i] = 0.5 if amb else 1.0
                 st = state[s]
                 if st["app"] is None:
                     st["app"] = d.appearance.copy()
-                elif not ambiguous:
+                elif not amb:
                     st["app"] = (1 - APP_EMA) * st["app"] + APP_EMA * d.appearance
                 st["foot"], st["last"] = feet_m[j], i
     return out
