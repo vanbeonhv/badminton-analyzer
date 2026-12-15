@@ -2,8 +2,9 @@
 import { useParams, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState } from "react";
 import Calibrator from "@/components/Calibrator";
+import DoublesResults from "@/components/DoublesResults";
 import Results from "@/components/Results";
-import { api, Job, Result } from "@/lib/api";
+import { api, DoublesResult, Job, Result } from "@/lib/api";
 import type { Pt } from "@/lib/homography";
 
 export default function JobPage() {
@@ -11,6 +12,10 @@ export default function JobPage() {
   const router = useRouter();
   const [job, setJob] = useState<Job | null>(null);
   const [result, setResult] = useState<Result | null>(null);
+  const [dres, setDres] = useState<DoublesResult | null>(null);
+  const [mode, setMode] = useState<"single" | "doubles">("doubles");
+  const [names4, setNames4] = useState(["Người chơi 1", "Người chơi 2", "Người chơi 3", "Người chơi 4"]);
+  const [weight, setWeight] = useState("65");
   const [corners, setCorners] = useState<Pt[] | null>(null);
   const [p1, setP1] = useState("Người chơi 1");
   const [p2, setP2] = useState("Người chơi 2");
@@ -29,7 +34,10 @@ export default function JobPage() {
         const j = await api.get(id);
         if (stop) return;
         setJob(j);
-        if (j.status === "done" && !result) setResult(await api.result(id));
+        if (j.status === "done" && !result && !dres) {
+          if (j.mode === "doubles") setDres(await api.analysis(id));
+          else setResult(await api.result(id));
+        }
         if (["uploading", "preparing", "queued", "running"].includes(j.status)) setTimeout(tick, 1000);
       } catch (e) { if (!stop) setErr((e as Error).message); }
     };
@@ -41,7 +49,14 @@ export default function JobPage() {
   const start = async () => {
     if (!corners) return;
     setBusy(true); setErr(null);
-    try { setJob(await api.start(id, { corners, name_p1: p1.trim() || "P1", name_p2: p2.trim() || "P2" })); }
+    try {
+      const body = mode === "doubles"
+        ? { mode, corners, slot_names: names4.map((n, i) => n.trim() || `Người chơi ${i + 1}`),
+            weight_kg: Number(weight) > 20 && Number(weight) < 300 ? Number(weight) : 65 }
+        : { mode, corners, name_p1: p1.trim() || "P1", name_p2: p2.trim() || "P2" };
+      setResult(null); setDres(null);
+      setJob(await api.start(id, body));
+    }
     catch (e) { setErr((e as Error).message); }
     finally { setBusy(false); }
   };
@@ -61,11 +76,36 @@ export default function JobPage() {
         <section className="card stack">
           <h3>Bước 1 · Chọn 4 góc sân</h3>
           <Calibrator imageUrl={api.frameUrl(id)} onChange={onCorners} />
-          <h3>Bước 2 · Tên người chơi</h3>
-          <div className="grid2">
-            <label>Phía gần camera<input value={p1} maxLength={30} onChange={(e) => setP1(e.target.value)} /></label>
-            <label>Phía xa camera<input value={p2} maxLength={30} onChange={(e) => setP2(e.target.value)} /></label>
+          <h3>Bước 2 · Người chơi</h3>
+          <div className="row">
+            <div className="seg" role="radiogroup" aria-label="Chế độ">
+              {(["doubles", "single"] as const).map((m) => (
+                <button key={m} role="radio" aria-checked={mode === m} className={`btn${mode === m ? " on" : ""}`} onClick={() => setMode(m)}>
+                  {m === "doubles" ? "Đánh đôi" : "Đánh đơn"}
+                </button>
+              ))}
+            </div>
           </div>
+          {mode === "doubles" ? (<>
+            {[["Phía gần camera", [0, 1]], ["Phía xa camera", [2, 3]]].map(([label, idx]) => (
+              <div key={label as string} className="grid2">
+                {(idx as number[]).map((i) => (
+                  <label key={i}>{label as string} · {i % 2 === 0 ? "bên trái" : "bên phải"}
+                    <input value={names4[i]} maxLength={30} onChange={(e) => setNames4(names4.map((n, j) => (j === i ? e.target.value : n)))} />
+                  </label>
+                ))}
+              </div>
+            ))}
+            <p className="muted small" style={{ margin: 0 }}>Trái/phải theo vị trí trên khung hình ở đầu video. Hệ thống tự bám theo từng người khi họ đổi chỗ.</p>
+            <label style={{ maxWidth: 340 }}>Cân nặng trung bình (kg, để ước lượng calo)
+              <input type="number" min={21} max={299} value={weight} onChange={(e) => setWeight(e.target.value)} />
+            </label>
+          </>) : (
+            <div className="grid2">
+              <label>Phía gần camera<input value={p1} maxLength={30} onChange={(e) => setP1(e.target.value)} /></label>
+              <label>Phía xa camera<input value={p2} maxLength={30} onChange={(e) => setP2(e.target.value)} /></label>
+            </div>
+          )}
           <div className="row"><button className="btn primary" disabled={!corners || busy} onClick={start}>{busy ? "Đang gửi…" : "Bắt đầu phân tích"}</button>
             {!corners && <span className="muted">Cần bấm đủ 4 góc sân</span>}</div>
         </section>
@@ -83,7 +123,9 @@ export default function JobPage() {
         </section>
       )}
 
-      {job.status === "done" && (result ? <Results id={id} data={result} /> : <p className="muted">Đang tải kết quả…</p>)}
+      {job.status === "done" && (job.mode === "doubles"
+        ? (dres ? <DoublesResults id={id} data={dres} /> : <p className="muted">Đang tải kết quả…</p>)
+        : (result ? <Results id={id} data={result} /> : <p className="muted">Đang tải kết quả…</p>))}
     </div>
   );
 }

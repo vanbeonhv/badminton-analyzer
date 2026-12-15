@@ -74,6 +74,9 @@ def test_doubles_full_flow(client, demo4_video):
     assert tr.status_code == 200 and sorted(tr.json()["tracks"]) == ["1", "2", "3", "4"]
     assert client.get(f"/api/jobs/{jid}/video").status_code == 409  # chưa có video kết xuất (Dự án 3)
     assert client.get(f"/api/jobs/{jid}/result").status_code == 409
+    src = client.get(f"/api/jobs/{jid}/source")  # video gốc đã chuẩn hoá, để trang kết quả đôi phát và tua
+    assert src.status_code == 200 and src.headers["content-type"] == "video/mp4" and len(src.content) > 1000
+    assert client.get("/api/jobs/" + "0" * 32 + "/source").status_code == 404
 
 
 def test_analysis_not_ready_gives_409(client, demo4_video):

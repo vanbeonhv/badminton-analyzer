@@ -187,6 +187,16 @@ def get_analysis_tracks(job_id: str):
     return FileResponse(p, media_type="application/json")
 
 
+@app.get("/api/jobs/{job_id}/source")
+def get_source(job_id: str):
+    """Video gốc đã chuẩn hoá (chưa vẽ kết quả): trang kết quả đánh đôi phát và tua tới từng cú."""
+    _job_or_404(job_id)
+    p = store.dir(job_id) / "input.mp4"
+    if not p.exists():
+        raise HTTPException(409, "Video chưa được chuẩn hoá xong")
+    return FileResponse(p, media_type="video/mp4")
+
+
 @app.get("/api/jobs/{job_id}/video")
 def get_video(job_id: str, download: bool = False):
     meta = _job_or_404(job_id)

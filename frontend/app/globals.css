@@ -34,3 +34,4 @@ input { background:#0f1512; color:var(--fg); border:1px solid var(--line); borde
 .tbl { width:100%; border-collapse:collapse; } .tbl th,.tbl td { text-align:left; padding:6px 8px; border-top:1px solid var(--line); } .tbl th { color:var(--muted); font-weight:500; border-top:0; }
 .tbl tr.click { cursor:pointer; } .tbl tr.click:hover { background:#1d2a22; }
 .log { background:#0b100d; border:1px solid var(--line); border-radius:8px; padding:10px; margin:0; font-size:12px; color:var(--muted); white-space:pre-wrap; }
+.seg { display:inline-flex; border:1px solid var(--line); border-radius:9px; overflow:hidden; } .seg .btn { border:0; border-radius:0; background:transparent; } .seg .btn.on { background:var(--acc); color:#06210f; font-weight:600; }
