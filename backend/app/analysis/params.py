@@ -31,3 +31,11 @@ class AnalysisParams:
     type_min_conf: float = 0.5
     # --- thống kê ---
     default_weight_kg: float = 65.0
+    # Phân loại cú đánh (giá trị khởi đầu, chỉnh ở Task 16 trên clip thật)
+    net_max_dist_m: float = 2.0  # người đánh cách lưới tối đa chừng này thì là cú lưới
+    short_ground_dist_m: float = 4.0  # quãng sàn ngắn của cú lưới/bỏ nhỏ
+    low_apex: float = 0.08  # độ nhô quỹ đạo/độ dài dây cung: dưới mức này là cầu đi phẳng
+    high_apex: float = 0.25  # trên mức này là cầu bổng
+    smash_min_speed_ms: float = 9.0
+    drive_min_speed_ms: float = 7.0
+    lift_min_flight_s: float = 0.9
