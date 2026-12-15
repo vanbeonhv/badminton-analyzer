@@ -40,14 +40,14 @@ def _prepare(xy: np.ndarray, max_gap: int) -> tuple[np.ndarray, np.ndarray]:
     return smooth, interp
 
 
-def _attribute(f: int, sh: np.ndarray, tracks: dict[int, SlotTrack], reach_ratio: float, win: int):
-    """Slot có cổ tay (hoặc tâm nửa trên hộp) gần cầu nhất quanh f. Trả (slot, frame) hoặc None."""
-    best, best_ratio = None, 1e9
+def _reach(f: int, sh: np.ndarray, tracks: dict[int, SlotTrack], reach_ratio: float, win: int) -> dict[int, tuple[float, int]]:
+    """Mỗi slot với tới cầu quanh f: {slot: (tỉ lệ khoảng cách cổ tay–cầu / chiều cao người, frame)}, chỉ slot <= reach_ratio."""
+    out: dict[int, tuple[float, int]] = {}
     for ff in range(max(f - win, 0), min(f + win + 1, len(sh))):
         if np.isnan(sh[ff]).any():
             continue
         for slot, tr in tracks.items():
-            if ff >= len(tr.bbox) or np.isnan(tr.bbox[ff]).any():
+            if ff >= len(tr.bbox) or np.isnan(tr.bbox[ff]).any() or np.isnan(tr.foot_m[ff]).any():
                 continue
             bb = tr.bbox[ff]
             height = float(bb[3] - bb[1])
@@ -58,9 +58,47 @@ def _attribute(f: int, sh: np.ndarray, tracks: dict[int, SlotTrack], reach_ratio
             if len(pts) == 0:
                 pts = np.array([[(bb[0] + bb[2]) / 2, bb[1] + 0.3 * height]])
             ratio = float(np.min(np.hypot(*(pts - sh[ff]).T))) / height
-            if ratio < best_ratio:
-                best_ratio, best = ratio, (slot, ff)
-    return best if best is not None and best_ratio <= reach_ratio else None
+            if ratio <= reach_ratio and ratio < out.get(slot, (np.inf, 0))[0]:
+                out[slot] = (ratio, ff)
+    return out
+
+
+def _choose_hitters(
+    cands: list[tuple[int, dict[int, tuple[float, int]], float]], tracks: dict[int, SlotTrack], gap: int, penalty: float
+) -> list[tuple[int, int, float]]:
+    """Chọn người đánh cho cả pha cầu (Viterbi): tổng tỉ lệ với tới + `penalty` mỗi khi hai cú liền nhau cùng một bên.
+
+    Hai bên luân phiên đánh, nên khi người hai đội chồng nhau sát lưới, luân phiên phân xử; phạt mềm để cú bị bỏ
+    sót (hai cú thật liền nhau cùng bên) không lật các cú có bằng chứng rõ. Trả [(frame, slot, score)].
+    """
+    out: list[tuple[int, int, float]] = []
+    i = 0
+    while i < len(cands):
+        j = i + 1
+        while j < len(cands) and cands[j][0] - cands[j - 1][0] <= gap:
+            j += 1
+        group = cands[i:j]
+        costs = [{s: r for s, (r, _) in opts.items()} for _, opts, _ in group]
+        back: list[dict[int, int]] = [{}]
+        acc = dict(costs[0])
+        for c in costs[1:]:
+            nxt, bk = {}, {}
+            for s, r in c.items():
+                prev = min(acc, key=lambda q: acc[q] + (penalty if tracks[q].near_side == tracks[s].near_side else 0.0))
+                nxt[s] = acc[prev] + (penalty if tracks[prev].near_side == tracks[s].near_side else 0.0) + r
+                bk[s] = prev
+            acc = nxt
+            back.append(bk)
+        s = min(acc, key=acc.get)
+        chosen = [s]
+        for bk in reversed(back[1:]):
+            s = bk[s]
+            chosen.append(s)
+        chosen.reverse()
+        for (_, opts, score), s in zip(group, chosen):
+            out.append((opts[s][1], s, score))
+        i = j
+    return out
 
 
 def detect_shots(
@@ -90,11 +128,11 @@ def detect_shots(
 
     win = to_frames(ATTRIB_WINDOW_S, fps, minimum=2)
     pos = np.where(np.isnan(sh), interp, sh)  # vị trí cầu để gán người đánh (frame rìa dùng bản chưa làm mượt)
-    cands: list[tuple[int, int, float]] = []  # (frame, slot, score)
+    cands: list[tuple[int, dict[int, tuple[float, int]], float]] = []  # (frame, {slot: (tỉ lệ, frame)}, score)
     for f in peaks:
-        who = _attribute(int(f), pos, tracks, p.reach_ratio, win)
-        if who is not None and not np.isnan(tracks[who[0]].foot_m[who[1]]).any():
-            cands.append((who[1], who[0], float(change[f])))
+        opts = _reach(int(f), pos, tracks, p.reach_ratio, win)
+        if opts:
+            cands.append((int(f), opts, float(change[f])))
 
     # Cú phát cầu: cầu chỉ xuất hiện từ lúc đánh nên không có đoạn "trước cú" để thấy đổi hướng.
     # Điểm bắt đầu một đoạn cầu mới, cách cú trước hơn rally_gap_s, mà có cổ tay sát cầu, là cú đầu pha cầu.
@@ -107,13 +145,16 @@ def detect_shots(
             continue  # clip bắt đầu giữa pha cầu, hoặc đoạn quá ngắn là nhiễu
         if any(0 <= st - f <= p.rally_gap_s * fps for f in peak_frames):
             continue
-        who = _attribute(st, pos, tracks, p.reach_ratio, win)
-        if who is not None and not np.isnan(tracks[who[0]].foot_m[who[1]]).any():
-            cands.append((who[1], who[0], 0.0))
+        opts = _reach(st, pos, tracks, p.reach_ratio, win)
+        if opts:
+            cands.append((st, opts, 0.0))
+
+    cands.sort(key=lambda c: c[0])
+    picked = _choose_hitters(cands, tracks, int(p.rally_gap_s * fps), p.alternation_penalty)
 
     merged: list[tuple[int, int, float]] = []
     merge_s = p.merge_same_player_s
-    for cand in sorted(cands):
+    for cand in sorted(picked):
         if merged and merged[-1][1] == cand[1] and (cand[0] - merged[-1][0]) / fps < merge_s:
             if cand[2] > merged[-1][2]:
                 merged[-1] = cand

@@ -18,6 +18,7 @@ class AnalysisParams:
     min_gap_s: float = 0.35  # hai cú gần nhau hơn mức này bị gộp
     merge_same_player_s: float = 0.6  # hai cú liên tiếp cùng người trong mức này bị gộp
     reach_ratio: float = 0.75  # cổ tay cách cầu < reach_ratio * chiều cao người
+    alternation_penalty: float = 0.2  # phạt (đơn vị tỉ lệ với tới) khi hai cú liền nhau trong pha cầu cùng một bên
     rally_gap_s: float = 2.5  # khoảng lặng giữa hai cú > mức này = pha cầu mới
     min_speed_kmh: float = 5.0
     max_speed_kmh: float = 400.0
