@@ -1,0 +1,7 @@
+# Phần model thật. Cài PyTorch bản CUDA TRƯỚC (xem README), sau đó:
+ultralytics>=8.2        # YOLO-pose (giấy phép AGPL-3.0, xem README)
+pandas>=2.0
+tqdm
+parse
+pycocotools             # TrackNetV3/predict.py nạp test.py, file này import pycocotools
+matplotlib
