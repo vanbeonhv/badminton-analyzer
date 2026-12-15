@@ -18,12 +18,14 @@ class AnalysisParams:
     min_gap_s: float = 0.35  # hai cú gần nhau hơn mức này bị gộp
     merge_same_player_s: float = 0.6  # hai cú liên tiếp cùng người trong mức này bị gộp
     reach_ratio: float = 0.75  # cổ tay cách cầu < reach_ratio * chiều cao người
+    alternation_penalty: float = 0.2  # phạt (đơn vị tỉ lệ với tới) khi hai cú liền nhau trong pha cầu cùng một bên
     rally_gap_s: float = 2.5  # khoảng lặng giữa hai cú > mức này = pha cầu mới
     min_speed_kmh: float = 5.0
     max_speed_kmh: float = 400.0
     # --- người chơi ---
     max_player_speed_ms: float = 24.0  # người không thể di chuyển nhanh hơn (lọc nhiễu)
-    court_margin_m: float = 1.0  # người có chân ngoài sân quá mức này bị loại
+    court_margin_m: float = 1.0  # người có chân ra ngoài hai bên sân quá mức này bị loại
+    court_back_margin_m: float = 2.0  # sau biên cuối: người chơi hay lùi 1-2 m, bật nhảy ở cuối sân xa còn lùi thêm
     # --- danh tính ---
     appearance_weight_m: float = 3.0  # mét quy đổi cho 1 đơn vị khoảng cách L1 ngoại hình
     ambiguous_iou: float = 0.30  # hai hộp cùng nửa sân chồng nhau từ mức này = nghi ngờ đổi danh tính

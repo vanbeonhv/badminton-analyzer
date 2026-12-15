@@ -91,3 +91,44 @@ def test_edges_never_crash():
     # clip ngắn hơn cửa sổ tính vận tốc
     shuttle, tracks, meta = _slice(sc, 0, 4)
     assert _detect(sc, shuttle, tracks, meta) == ([], [])
+
+
+def _with_wrists(sc, edits):
+    """Bản sao tracks, đặt cổ tay `slot` tại (cầu + offset) trong các frame cho trước."""
+    tracks = {k: dataclasses.replace(t, wrists=t.wrists.copy()) for k, t in sc.slots.items()}
+    sh = np.stack([sc.shuttle.x, sc.shuttle.y], axis=1)
+    for slot, frames, offset in edits:
+        for ff in frames:
+            tracks[slot].wrists[ff] = sh[ff] + offset
+    return tracks
+
+
+def _opposite(sc, slot):
+    return next(k for k, t in sc.slots.items() if t.near_side != sc.slots[slot].near_side)
+
+
+def test_alternation_breaks_tie_when_opposite_player_overlaps_at_net():
+    # Sát lưới, người phía xa đứng ngay sau người phía gần trên ảnh: cổ tay của họ có thể gần cầu hơn một chút.
+    # Trong pha cầu hai bên đánh luân phiên, nên cú phải thuộc bên còn lại so với hai cú kề nó.
+    sc = build_scenario4()
+    f, slot = sc.true_shots[3]
+    decoy = _opposite(sc, slot)
+    h = float(np.nanmean(sc.slots[slot].bbox[f, 3] - sc.slots[slot].bbox[f, 1]))
+    frames = range(f - 6, f + 7)
+    tracks = _with_wrists(sc, [(decoy, frames, np.array([0.0, 0.0])), (slot, frames, np.array([0.12 * h, 0.0]))])
+    shots, _ = _detect(sc, tracks=tracks)
+    s = min(shots, key=lambda s: abs(s.frame - f))
+    assert abs(s.frame - f) <= 4 and s.player == slot, (s, slot, decoy)
+
+
+def test_clear_evidence_beats_alternation():
+    # Cú bị bỏ sót làm hai cú liền nhau cùng một bên: bằng chứng rõ (chỉ một người với tới cầu) vẫn thắng.
+    sc = build_scenario4()
+    f, slot = sc.true_shots[3]
+    decoy = _opposite(sc, slot)
+    h = float(np.nanmean(sc.slots[decoy].bbox[f, 3] - sc.slots[decoy].bbox[f, 1]))
+    frames = range(f - 6, f + 7)
+    tracks = _with_wrists(sc, [(decoy, frames, np.array([0.0, 0.0])), (slot, frames, np.array([0.6 * h, 0.0]))])
+    shots, _ = _detect(sc, tracks=tracks)
+    s = min(shots, key=lambda s: abs(s.frame - f))
+    assert s.player == decoy
