@@ -11,6 +11,14 @@ from dataset import Shuttlecock_Trajectory_Dataset, Video_IterableDataset
 from utils.general import *
 
 
+def _bw_progress(phase, done, total):
+    """[BW patch] In tiến độ cho backend đọc (dòng 'BWPROGRESS <phase> <done> <total>')."""
+    if total <= 0:
+        return
+    if done == total or done == 1 or done % max(1, total // 200) == 0:
+        print(f"BWPROGRESS {phase} {done} {total}", flush=True)
+
+
 def _prep_frames(frame_list):
     """[BW patch] Resize mỗi frame ĐÚNG 1 lần về (WIDTH, HEIGHT) + BGR->RGB.
     Bản gốc resize lại 8 lần/mẫu trong 16 worker (mỗi worker copy cả video) => CPU nghẽn, GPU rảnh."""
@@ -167,6 +175,7 @@ if __name__ == '__main__':
             data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=0, drop_last=False)
 
         for step, (i, x) in enumerate(tqdm(data_loader)):
+            _bw_progress("tracknet", step + 1, len(data_loader))
             x = x.float().to(device)
             with torch.no_grad():
                 y_pred = tracknet(x).detach().cpu()
@@ -200,6 +209,7 @@ if __name__ == '__main__':
         y_pred_buffer = torch.zeros((buffer_size, seq_len, HEIGHT, WIDTH), dtype=torch.float32)
         weight = get_ensemble_weight(seq_len, args.eval_mode)
         for step, (i, x) in enumerate(tqdm(data_loader)):
+            _bw_progress("tracknet", step + 1, len(data_loader))
             x = x.float().to(device)
             b_size, seq_len = i.shape[0], i.shape[1]
             with torch.no_grad():
@@ -254,6 +264,7 @@ if __name__ == '__main__':
             data_loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=False, num_workers=num_workers, drop_last=False)
 
             for step, (i, coor_pred, inpaint_mask) in enumerate(tqdm(data_loader)):
+                _bw_progress("inpaint", step + 1, len(data_loader))
                 coor_pred, inpaint_mask = coor_pred.float(), inpaint_mask.float()
                 with torch.no_grad():
                     coor_inpaint = inpaintnet(coor_pred.to(device), inpaint_mask.to(device)).detach().cpu()
@@ -282,6 +293,7 @@ if __name__ == '__main__':
             coor_inpaint_buffer = torch.zeros((buffer_size, seq_len, 2), dtype=torch.float32)
             
             for step, (i, coor_pred, inpaint_mask) in enumerate(tqdm(data_loader)):
+                _bw_progress("inpaint", step + 1, len(data_loader))
                 coor_pred, inpaint_mask = coor_pred.float(), inpaint_mask.float()
                 b_size = i.shape[0]
                 with torch.no_grad():

@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
+from collections import deque
 from typing import Callable
 
 import numpy as np
@@ -13,7 +15,38 @@ from .. import config
 from .types import ShuttleTrack, VideoInfo
 
 
-def run_tracknet(video: Path, out_dir: Path, info: VideoInfo, log: Callable[[str], None]) -> ShuttleTrack:
+# Tỉ trọng thời gian của từng giai đoạn trong predict.py (dò cầu là phần nặng nhất)
+_PHASE_SPAN = {"tracknet": (0.0, 0.9), "inpaint": (0.9, 1.0)}
+_PROGRESS_RE = re.compile(r"^BWPROGRESS (\w+) (\d+) (\d+)\s*$")
+
+
+def _run_streaming(cmd, cwd, env, progress: Callable[[float], None] | None, log) -> tuple[int, str]:
+    """Chạy predict.py, đọc output theo thời gian thực; dòng BWPROGRESS -> progress(0..1)."""
+    proc = subprocess.Popen(
+        cmd, cwd=cwd, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding="utf-8", errors="replace",  # text mode: \r của tqdm cũng ngắt dòng
+    )
+    tail: deque[str] = deque(maxlen=80)
+    last_log = -1.0
+    for line in proc.stdout:
+        m = _PROGRESS_RE.match(line)
+        if not m:
+            if line.strip():
+                tail.append(line.rstrip())
+            continue
+        phase, done, total = m.group(1), int(m.group(2)), int(m.group(3))
+        lo, hi = _PHASE_SPAN.get(phase, (0.0, 1.0))
+        frac = lo + (hi - lo) * (done / max(total, 1))
+        if progress:
+            progress(frac)
+        if frac - last_log >= 0.05 or done == total:  # log thưa để không tràn
+            last_log = frac
+            log(f"TrackNetV3 [{phase}] {done}/{total} ({frac * 100:.0f}%)")
+    return proc.wait(), "\n".join(tail)
+
+
+def run_tracknet(video: Path, out_dir: Path, info: VideoInfo, log: Callable[[str], None],
+                 progress: Callable[[float], None] | None = None) -> ShuttleTrack:
     """Chạy TrackNetV3/predict.py và đọc <tên video>_ball.csv.
 
     Lưu ý: predict.py của TrackNetV3 suy ra tên file bằng cách cắt 4 ký tự cuối
@@ -41,16 +74,15 @@ def run_tracknet(video: Path, out_dir: Path, info: VideoInfo, log: Callable[[str
         "--batch_size", os.environ.get("BW_TRACKNET_BATCH", "16"),
     ]
     log("TrackNetV3: bắt đầu theo dõi cầu…")
-    proc = subprocess.run(cmd, cwd=config.TRACKNET_DIR, capture_output=True, text=True)
-    if proc.returncode != 0 and "weights_only" in (proc.stderr or ""):
+    code, out = _run_streaming(cmd, config.TRACKNET_DIR, None, progress, log)
+    if code != 0 and "weights_only" in out:
         # PyTorch >= 2.6 mặc định chặn nạp checkpoint cũ. Checkpoint này lấy từ repo TrackNetV3
         # chính thức mà bạn tự tải, nên cho phép nạp kiểu cũ rồi thử lại một lần.
         log("PyTorch chặn nạp checkpoint (weights_only), thử lại với chế độ nạp cũ…")
         env = {**os.environ, "TORCH_FORCE_NO_WEIGHTS_ONLY_LOAD": "1"}
-        proc = subprocess.run(cmd, cwd=config.TRACKNET_DIR, capture_output=True, text=True, env=env)
-    if proc.returncode != 0:
-        tail = (proc.stderr or proc.stdout)[-1500:]
-        raise RuntimeError(f"TrackNetV3 lỗi (mã {proc.returncode}):\n{tail}")
+        code, out = _run_streaming(cmd, config.TRACKNET_DIR, env, progress, log)
+    if code != 0:
+        raise RuntimeError(f"TrackNetV3 lỗi (mã {code}):\n{out[-1500:]}")
 
     csv = out_dir / f"{video.stem}_ball.csv"
     if not csv.exists():

@@ -104,7 +104,10 @@ def run_analysis(
     if needed("shuttle"):
         step("shuttle", 0.0, "Theo dõi cầu")
         try:
-            shuttle = shuttle_detector.detect(req.video, meta, load_court(), out / "work", log)
+            shuttle = shuttle_detector.detect(
+                req.video, meta, load_court(), out / "work", log,
+                lambda f: step("shuttle", f, "Theo dõi cầu"),
+            )
         finally:
             shuttle_detector.close()  # nhả VRAM trước khi sang giai đoạn người
         write_artifact(out / "shuttle.json", shuttle.to_dict())

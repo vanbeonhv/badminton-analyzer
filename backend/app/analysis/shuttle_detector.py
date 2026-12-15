@@ -19,7 +19,7 @@ from .video_io import VideoMeta, iter_frames
 
 class ShuttleDetector(Protocol):
     def detect(self, video: Path, meta: VideoMeta, court: CourtData, workdir: Path,
-               log: Callable[[str], None]) -> ShuttleData: ...
+               log: Callable[[str], None], progress: Callable[[float], None] | None = None) -> ShuttleData: ...
 
     def close(self) -> None: ...
 
@@ -30,7 +30,9 @@ class TrackNetV3Detector:
         self.closed = False
 
     def detect(self, video: Path, meta: VideoMeta, court: CourtData, workdir: Path,
-               log: Callable[[str], None]) -> ShuttleData:
+               log: Callable[[str], None], progress: Callable[[float], None] | None = None) -> ShuttleData:
+        """progress(0..1): 0-5% cắt ROI, 5-100% TrackNetV3."""
+        report = progress or (lambda f: None)
         workdir.mkdir(parents=True, exist_ok=True)
         roi_video = workdir / "shuttle_roi.mp4"  # TrackNetV3 yêu cầu .mp4
         writer, size, count = None, (0, 0), 0
@@ -42,12 +44,15 @@ class TrackNetV3Detector:
                 writer = cv2.VideoWriter(str(roi_video), cv2.VideoWriter_fourcc(*"mp4v"), meta.fps, size)
             writer.write(crop)
             count += 1
+            if count % 50 == 0:
+                report(0.05 * min(count / max(meta.n_frames, 1), 1.0))
         if writer is None:
             raise ValueError("Không đọc được frame nào từ video")
         writer.release()
 
         info = VideoInfo(width=size[0], height=size[1], fps=meta.fps, n_frames=count)
-        track = self.runner(roi_video, workdir / "shuttle", info, log)
+        report(0.05)
+        track = self.runner(roi_video, workdir / "shuttle", info, log, progress=lambda f: report(0.05 + 0.95 * f))
 
         n = meta.n_frames
         x, y, vis = np.full(n, np.nan), np.full(n, np.nan), np.zeros(n, dtype=bool)

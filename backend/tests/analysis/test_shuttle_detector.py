@@ -20,7 +20,7 @@ def _setup(tmp_path, max_side=640):
 
 
 def _fake_runner(calls, visible_first=5, x=100.0, y=50.0):
-    def runner(video, out_dir, info, log):
+    def runner(video, out_dir, info, log, progress=None):
         calls.append((video, info))
         n = info.n_frames
         vis = np.zeros(n, dtype=bool)

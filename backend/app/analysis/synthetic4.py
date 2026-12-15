@@ -197,7 +197,8 @@ class FakeShuttleDetector:
         self.closed = False
         self.calls = 0
 
-    def detect(self, video: Path, meta: VideoMeta, court, workdir: Path, log: Callable[[str], None]) -> ShuttleData:
+    def detect(self, video: Path, meta: VideoMeta, court, workdir: Path, log: Callable[[str], None],
+               progress: Callable[[float], None] | None = None) -> ShuttleData:
         self.calls += 1
         return self.sc.shuttle
 
