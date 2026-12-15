@@ -212,3 +212,14 @@ def test_person_stage_crops_person_roi_not_airspace(tmp_path):
     _run(job, req, sh, Probe(sc, proi, meta.scale))
     assert seen["shape"][:2] == (proi[3] - proi[1], proi[2] - proi[0])
     _tracks_inside(job, (1280, 720))
+
+
+def test_logs_duration_of_every_stage_and_person_device(tmp_path):
+    video, req, shuttle, persons, job = _setup(tmp_path)
+    persons.device_info = lambda: ["Phát hiện người: thiết bị giả lập"]
+    logs = []
+    run_analysis(job, req, shuttle, persons, lambda f, m: None, logs.append)
+    for stage in STAGES:
+        assert any(s.startswith(f"Xong bước {stage}") and " s" in s for s in logs), stage
+    assert any("frame/s" in s for s in logs if s.startswith("Xong bước persons"))
+    assert "Phát hiện người: thiết bị giả lập" in logs

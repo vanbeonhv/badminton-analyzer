@@ -20,6 +20,20 @@ def _bw_progress(phase, done, total):
         print(f"\nBWPROGRESS {phase} {done} {total}", flush=True)
 
 
+def _bw_info(event, **extra):
+    """[BW patch] Thiết bị và VRAM cho backend log (dòng 'BWINFO {json}', chỉ ASCII)."""
+    import json
+    info = {"event": event, "device": device.type, **extra}
+    if device.type == "cuda":
+        gb = 1024 ** 3
+        info["gpu"] = torch.cuda.get_device_name(0)
+        info["vram_total_gb"] = round(torch.cuda.get_device_properties(0).total_memory / gb, 2)
+        if event == "end":
+            # reserved (không phải allocated): phần bộ nhớ allocator thật sự giữ trên GPU
+            info["vram_peak_gb"] = round(torch.cuda.max_memory_reserved(0) / gb, 2)
+    print("\nBWINFO " + json.dumps(info, ensure_ascii=True), flush=True)
+
+
 def _prep_frames(frame_list):
     """[BW patch] Resize mỗi frame ĐÚNG 1 lần về (WIDTH, HEIGHT) + BGR->RGB.
     Bản gốc resize lại 8 lần/mẫu trong 16 worker (mỗi worker copy cả video) => CPU nghẽn, GPU rảnh."""
@@ -126,6 +140,7 @@ if __name__ == '__main__':
 
     if not os.path.exists(args.save_dir):
         os.makedirs(args.save_dir)
+    _bw_info("start", batch=args.batch_size)
     
     # Load model
     # Load checkpoint tensors onto the selected inference device.
@@ -354,4 +369,5 @@ if __name__ == '__main__':
     if args.output_video:
         write_pred_video(video_file, pred_dict, save_file=out_video_file, traj_len=args.traj_len)
 
+    _bw_info("end")
     print('Done.')

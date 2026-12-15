@@ -28,3 +28,33 @@ def test_run_streaming_parses_progress_next_to_tqdm(prefix):
     assert "BWPROGRESS" not in out
     assert "Traceback: boom" in out
     assert logs[-1] == "TrackNetV3 [inpaint] 2/2 (100%)"
+
+
+def _stream(lines):
+    script = "".join(f"print({line!r}, flush=True)\n" for line in lines)
+    logs = []
+    code, _ = _run_streaming([sys.executable, "-c", script], None, None, None, logs.append)
+    assert code == 0
+    return logs
+
+
+def test_logs_tracknet_gpu_device_batch_and_peak_vram():
+    logs = _stream([
+        'BWINFO {"event": "start", "device": "cuda", "gpu": "NVIDIA GeForce GTX 1650", "vram_total_gb": 4.0, "batch": 4}',
+        'BWINFO {"event": "end", "device": "cuda", "vram_peak_gb": 1.9, "vram_total_gb": 4.0}',
+    ])
+    text = "\n".join(logs)
+    assert "cuda" in text and "NVIDIA GeForce GTX 1650" in text and "batch 4" in text
+    assert "1.9/4.0 GB" in text
+    assert "CẢNH BÁO" not in text
+
+
+def test_warns_when_tracknet_runs_on_cpu():
+    logs = _stream(['BWINFO {"event": "start", "device": "cpu", "batch": 16}'])
+    assert any("CẢNH BÁO" in s and "CPU" in s for s in logs)
+
+
+def test_warns_when_tracknet_peak_vram_near_limit():
+    # Windows không báo hết VRAM mà tràn sang RAM (Shared GPU memory) -> chạy rất chậm
+    logs = _stream(['BWINFO {"event": "end", "device": "cuda", "vram_peak_gb": 3.8, "vram_total_gb": 4.0}'])
+    assert any("CẢNH BÁO" in s and "BW_TRACKNET_BATCH" in s for s in logs)

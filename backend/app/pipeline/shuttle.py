@@ -1,6 +1,7 @@
 """Theo dõi cầu: gọi TrackNetV3 (subprocess) rồi đọc file CSV kết quả."""
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -20,6 +21,29 @@ _PHASE_SPAN = {"tracknet": (0.0, 0.9), "inpaint": (0.9, 1.0)}
 # Không neo đầu dòng: stderr (tqdm, không xuống dòng) và stdout dùng chung một pipe,
 # nên dòng BWPROGRESS có thể bị dính sau đoạn "  0%|...| 0/116 [...]" của tqdm.
 _PROGRESS_RE = re.compile(r"BWPROGRESS (\w+) (\d+) (\d+)")
+# predict.py in "BWINFO {json}" (chỉ ASCII, tránh lỗi mã hoá pipe trên Windows); tiếng Việt ghép ở đây
+_INFO_RE = re.compile(r"BWINFO (\{.*\})")
+# VRAM đỉnh trên mức này của tổng: Windows sẽ tràn sang RAM ("Shared GPU memory") thay vì báo lỗi -> rất chậm
+VRAM_WARN_RATIO = 0.85
+
+
+def _info_lines(info: dict) -> list[str]:
+    """Đổi một sự kiện BWINFO của predict.py thành các dòng log."""
+    dev = info.get("device", "?")
+    if info.get("event") == "start":
+        if dev == "cpu":
+            return ["CẢNH BÁO: TrackNetV3 đang chạy bằng CPU (PyTorch không thấy CUDA) — bước theo dõi cầu sẽ rất "
+                    "chậm. Cài PyTorch bản CUDA (pip install torch --index-url https://download.pytorch.org/whl/cu124)."]
+        gpu = f" ({info['gpu']}, {info.get('vram_total_gb', 0):.1f} GB VRAM)" if info.get("gpu") else ""
+        return [f"TrackNetV3 chạy trên {dev}{gpu}, batch {info.get('batch', '?')}"]
+    if info.get("event") == "end" and info.get("vram_peak_gb") is not None:
+        peak, total = info["vram_peak_gb"], info.get("vram_total_gb") or 0
+        out = [f"TrackNetV3 VRAM đỉnh {peak:.1f}/{total:.1f} GB"]
+        if total and peak >= VRAM_WARN_RATIO * total:
+            out.append("CẢNH BÁO: VRAM gần đầy — trên Windows phần thiếu tràn sang RAM và chạy rất chậm. "
+                       "Giảm BW_TRACKNET_BATCH (vd 4 hoặc 2).")
+        return out
+    return []
 
 
 def _run_streaming(cmd, cwd, env, progress: Callable[[float], None] | None, log) -> tuple[int, str]:
@@ -31,6 +55,14 @@ def _run_streaming(cmd, cwd, env, progress: Callable[[float], None] | None, log)
     tail: deque[str] = deque(maxlen=80)
     last_log = -1.0
     for line in proc.stdout:
+        im = _INFO_RE.search(line)
+        if im:
+            try:
+                for msg in _info_lines(json.loads(im.group(1))):
+                    log(msg)
+                continue
+            except ValueError:
+                pass
         m = _PROGRESS_RE.search(line)
         rest = (line[: m.start()] + line[m.end():]) if m else line
         if rest.strip():

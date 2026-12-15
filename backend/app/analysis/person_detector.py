@@ -118,6 +118,15 @@ def load_persons(path: Path) -> list[list[PersonDetection]]:
     return out
 
 
+def describe_ort_providers(providers: list[str], requested: str) -> list[str]:
+    """Dòng log cho thiết bị onnxruntime THỰC SỰ dùng (nó lặng lẽ lùi về CPU khi không nạp được CUDA)."""
+    out = [f"Phát hiện người: onnxruntime dùng {', '.join(providers) or '?'}"]
+    if requested.startswith("cuda") and (not providers or providers[0] == "CPUExecutionProvider"):
+        out.append("CẢNH BÁO: onnxruntime đang chạy bằng CPU dù đã yêu cầu CUDA — bước phát hiện người sẽ rất chậm. "
+                   "Kiểm tra đã cài onnxruntime-gpu (không cài kèm gói onnxruntime thường) và các gói nvidia-*-cu12.")
+    return out
+
+
 class RtmlibDetector:
     """YOLOX-m (người) + RTMPose-m body7 (17 điểm COCO) qua onnxruntime. Khởi tạo model ở lần gọi đầu."""
 
@@ -149,6 +158,10 @@ class RtmlibDetector:
             box = np.asarray(b[:4], float)
             out.append(PersonDetection(box, kp, torso_histogram(frame, box, kp)))
         return out
+
+    def device_info(self) -> list[str]:
+        body = self._ensure()
+        return describe_ort_providers(list(body.det_model.session.get_providers()), self.device)
 
     def close(self) -> None:
         self._body = None

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -89,19 +90,33 @@ def run_analysis(
     def step(stage: str, frac_in_stage: float, msg: str) -> None:
         progress(_START[stage] + _WEIGHT[stage] * frac_in_stage, msg)
 
+    t0: dict[str, float] = {}
+
+    def begin(stage: str) -> None:
+        t0[stage] = time.monotonic()
+
+    def finish(stage: str, frames: int | None = None) -> None:
+        """Log thời gian của bước vừa chạy (để biết nghẽn ở đâu khi máy chậm)."""
+        dt = time.monotonic() - t0.pop(stage)
+        rate = f", {frames / dt:.1f} frame/s" if frames and dt > 0 else ""
+        log(f"Xong bước {stage} sau {dt:.1f} s{rate}")
+
     def load_court() -> CourtData:
         return CourtData.from_dict(read_artifact(out / "court.json")["court"])
 
     # 1. Sân
     if needed("court"):
+        begin("court")
         step("court", 0.0, "Chuẩn bị sân")
         court = build_court_data(req.corners_px, req.rotation_deg, (meta.width, meta.height))
         write_artifact(out / "court.json", {"court": court.to_dict()})
         _mark(done, "court")
+        finish("court")
     step("court", 1.0, "Đã xác định sân")
 
     # 2. Cầu
     if needed("shuttle"):
+        begin("shuttle")
         step("shuttle", 0.0, "Theo dõi cầu")
         try:
             shuttle = shuttle_detector.detect(
@@ -112,15 +127,21 @@ def run_analysis(
             shuttle_detector.close()  # nhả VRAM trước khi sang giai đoạn người
         write_artifact(out / "shuttle.json", shuttle.to_dict())
         _mark(done, "shuttle")
+        finish("shuttle", meta.n_frames)
     step("shuttle", 1.0, "Đã theo dõi cầu")
 
     # 3. Người
     if needed("persons"):
+        begin("persons")
         court = load_court()
         proi = person_roi(court)  # không lấy khán đài: nhanh hơn nhiều, người chơi vẫn đủ
         frames_dets: list[list[PersonDetection]] = []
         step("persons", 0.0, "Phát hiện người chơi")
         try:
+            info = getattr(person_detector, "device_info", None)
+            if info is not None:
+                for msg in info():
+                    log(msg)
             for i, frame in enumerate(iter_frames(req.video, meta)):
                 dets = person_detector.detect(crop_roi(frame, proi, meta.scale))
                 frames_dets.append([d.to_full(proi, meta.scale) for d in dets])
@@ -131,14 +152,17 @@ def run_analysis(
         frames_dets = (frames_dets + [[] for _ in range(meta.n_frames)])[: meta.n_frames]  # khớp độ dài với cầu
         save_persons(out / "persons.npz", frames_dets)
         _mark(done, "persons")
+        finish("persons", meta.n_frames)
     step("persons", 1.0, "Đã phát hiện người chơi")
 
     # 4. Danh tính
     if needed("identity"):
+        begin("identity")
         step("identity", 0.0, "Gán danh tính 4 người chơi")
         tracks = assign_slots(load_persons(out / "persons.npz"), court_model(load_court()), meta.fps, p)
         write_artifact(out / "tracks.json", {"fps": meta.fps, "tracks": {str(k): t.to_dict() for k, t in tracks.items()}})
         _mark(done, "identity")
+        finish("identity")
     step("identity", 1.0, "Đã gán danh tính")
 
     def load_tracks() -> dict[int, SlotTrack]:
@@ -146,6 +170,7 @@ def run_analysis(
 
     # 5. Cú đánh
     if needed("shots"):
+        begin("shots")
         step("shots", 0.0, "Phát hiện cú đánh")
         court = court_model(load_court())
         tracks, shuttle = load_tracks(), ShuttleData.from_dict(read_artifact(out / "shuttle.json"))
@@ -154,14 +179,17 @@ def run_analysis(
         write_artifact(out / "shots.json", {"shots": [s.to_dict() for s in shots]})
         write_artifact(out / "rallies.json", {"rallies": [r.to_dict() for r in rallies]})
         _mark(done, "shots")
+        finish("shots")
     step("shots", 1.0, "Đã phát hiện cú đánh")
 
     # 6. Thống kê
     if needed("stats"):
+        begin("stats")
         step("stats", 0.0, "Tính thống kê")
         shots = [Shot.from_dict(s) for s in read_artifact(out / "shots.json")["shots"]]
         rallies = [Rally.from_dict(r) for r in read_artifact(out / "rallies.json")["rallies"]]
         stats = compute_stats(load_tracks(), shots, rallies, meta, names, req.weight_kg, p)
         write_artifact(out / "stats.json", {"stats": stats})
         _mark(done, "stats")
+        finish("stats")
     progress(1.0, "Hoàn tất")
