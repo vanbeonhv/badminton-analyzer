@@ -16,7 +16,8 @@ def _bw_progress(phase, done, total):
     if total <= 0:
         return
     if done == total or done == 1 or done % max(1, total // 200) == 0:
-        print(f"BWPROGRESS {phase} {done} {total}", flush=True)
+        # "\n" đầu: tách khỏi thanh tqdm (stderr) đang nằm dở trên cùng dòng
+        print(f"\nBWPROGRESS {phase} {done} {total}", flush=True)
 
 
 def _prep_frames(frame_list):

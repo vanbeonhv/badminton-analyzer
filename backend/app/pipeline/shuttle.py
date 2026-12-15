@@ -17,7 +17,9 @@ from .types import ShuttleTrack, VideoInfo
 
 # Tỉ trọng thời gian của từng giai đoạn trong predict.py (dò cầu là phần nặng nhất)
 _PHASE_SPAN = {"tracknet": (0.0, 0.9), "inpaint": (0.9, 1.0)}
-_PROGRESS_RE = re.compile(r"^BWPROGRESS (\w+) (\d+) (\d+)\s*$")
+# Không neo đầu dòng: stderr (tqdm, không xuống dòng) và stdout dùng chung một pipe,
+# nên dòng BWPROGRESS có thể bị dính sau đoạn "  0%|...| 0/116 [...]" của tqdm.
+_PROGRESS_RE = re.compile(r"BWPROGRESS (\w+) (\d+) (\d+)")
 
 
 def _run_streaming(cmd, cwd, env, progress: Callable[[float], None] | None, log) -> tuple[int, str]:
@@ -29,10 +31,11 @@ def _run_streaming(cmd, cwd, env, progress: Callable[[float], None] | None, log)
     tail: deque[str] = deque(maxlen=80)
     last_log = -1.0
     for line in proc.stdout:
-        m = _PROGRESS_RE.match(line)
+        m = _PROGRESS_RE.search(line)
+        rest = (line[: m.start()] + line[m.end():]) if m else line
+        if rest.strip():
+            tail.append(rest.rstrip())
         if not m:
-            if line.strip():
-                tail.append(line.rstrip())
             continue
         phase, done, total = m.group(1), int(m.group(2)), int(m.group(3))
         lo, hi = _PHASE_SPAN.get(phase, (0.0, 1.0))
