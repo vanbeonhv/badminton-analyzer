@@ -1,6 +1,8 @@
 backend/.venv/
 backend/data/
-backend/vendor/
+backend/vendor/*
+!backend/vendor/TrackNetV3/
+backend/vendor/TrackNetV3/ckpts/
 backend/.pytest_cache/
 __pycache__/
 frontend/node_modules/
