@@ -13,6 +13,7 @@ from typing import Protocol
 import cv2
 import numpy as np
 
+from ..config import COURT_L, COURT_W
 from ..pipeline.geometry import Court
 from .court_stage import roi_to_full
 
@@ -48,8 +49,18 @@ def foot_point(d: PersonDetection) -> np.ndarray:
     return np.array([(d.bbox[0] + d.bbox[2]) / 2, d.bbox[3]])
 
 
-def filter_on_court(dets: list[PersonDetection], court: Court, margin_m: float = 1.0) -> list[PersonDetection]:
-    return [d for d in dets if court.contains_px(foot_point(d), margin_m=margin_m)]
+def filter_on_court(
+    dets: list[PersonDetection], court: Court, margin_m: float = 1.0, back_margin_m: float | None = None
+) -> list[PersonDetection]:
+    """Giữ người có chân trong sân, cộng lề `margin_m` hai bên và `back_margin_m` (mặc định bằng margin_m) sau biên cuối."""
+    back = margin_m if back_margin_m is None else back_margin_m
+    if not dets:
+        return []
+    xy = court.to_court(np.array([foot_point(d) for d in dets]))
+    return [
+        d for d, (x, y) in zip(dets, xy)
+        if -margin_m <= x <= COURT_W + margin_m and -back <= y <= COURT_L + back
+    ]
 
 
 def _torso_box(bbox: np.ndarray, kp: np.ndarray) -> tuple[int, int, int, int]:
@@ -99,9 +110,10 @@ def save_persons(path: Path, frames_dets: list[list[PersonDetection]]) -> None:
 
 def load_persons(path: Path) -> list[list[PersonDetection]]:
     z = np.load(Path(path))
+    counts, bbox, kps, app = z["counts"], z["bbox"], z["keypoints"], z["appearance"]  # mỗi lần z[...] là giải nén lại
     out, k = [], 0
-    for c in z["counts"]:
-        out.append([PersonDetection(z["bbox"][k + i], z["keypoints"][k + i], z["appearance"][k + i]) for i in range(int(c))])
+    for c in counts:
+        out.append([PersonDetection(bbox[k + i], kps[k + i], app[k + i]) for i in range(int(c))])
         k += int(c)
     return out
 

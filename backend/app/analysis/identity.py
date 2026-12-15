@@ -44,7 +44,7 @@ def assign_slots(
     state = {s: {"foot": None, "app": None, "last": -1} for s in out}
 
     for i, all_dets in enumerate(frames_dets):
-        dets = filter_on_court(all_dets, court, p.court_margin_m)
+        dets = filter_on_court(all_dets, court, p.court_margin_m, p.court_back_margin_m)
         if not dets:
             continue
         feet_px = np.array([foot_point(d) for d in dets])

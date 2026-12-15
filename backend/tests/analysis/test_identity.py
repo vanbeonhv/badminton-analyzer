@@ -134,3 +134,20 @@ def test_jumping_far_player_keeps_slot():
     for i in (60, 70):  # lúc bật lên và lúc tiếp đất là ghép ép: đánh dấu không chắc chắn
         assert tr[3].ambiguous[i] and tr[3].conf[i] < 1.0, i
     assert _frac_ok(tr, sc, 3, lo=70) >= 0.95 and _frac_ok(tr, sc, 4) >= 0.95
+
+
+def test_player_behind_far_baseline_is_kept():
+    sc = build_scenario4()
+    assert P.court_back_margin_m >= 2.0 > P.court_margin_m
+    dets = [list(fr) for fr in sc.detections]
+    from app.analysis.person_detector import foot_point
+
+    i = 80
+    j = min(range(len(dets[i])), key=lambda j: np.linalg.norm(foot_point(dets[i][j]) - sc.slots[3].foot_px[i]))
+    foot = foot_point(dets[i][j])
+    back = sc.court.to_px([[sc.court.to_court([foot])[0][0], -1.6]])[0]  # lùi 1,6 m sau biên cuối xa
+    dy = float(foot[1] - back[1])
+    dets[i][j] = _lift(dets[i][j], dy)
+    assert -2.0 < sc.court.to_court([foot - [0, dy]])[0][1] < -1.0
+    tr = _run(sc, dets)
+    assert np.linalg.norm(tr[3].foot_px[i] - (foot - [0, dy])) < 1

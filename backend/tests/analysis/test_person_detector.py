@@ -38,6 +38,17 @@ def test_filter_on_court_drops_spectator():
     assert kept == [inside, margin_ok]
 
 
+def test_filter_on_court_allows_more_room_behind_baselines():
+    # Người chơi hay lùi 1-2 m sau biên cuối để đỡ cầu cao, và khi bật nhảy ở cuối sân xa thì cổ chân trên ảnh
+    # còn "lùi" thêm; trọng tài biên ngồi sau biên cuối xa hơn nhiều. Hai bên sân giữ lề hẹp.
+    court = Court(np.array(SYN_CORNERS, dtype=np.float32))
+    def at(mx, my):
+        return _det(foot=tuple(court.to_px([[mx, my]])[0]))
+    behind_far, behind_near, judge, side = at(2.0, -1.8), at(4.0, 13.4 + 1.8), at(3.0, -5.0), at(-1.8, 6.0)
+    kept = filter_on_court([behind_far, behind_near, judge, side], court, margin_m=1.0, back_margin_m=2.0)
+    assert kept == [behind_far, behind_near]
+
+
 def _torso_frame(bgr):
     img = np.full((220, 220, 3), 128, np.uint8)
     img[60:140, 70:130] = bgr  # vùng thân
@@ -86,3 +97,28 @@ def test_save_load_persons_roundtrip(tmp_path):
     np.testing.assert_array_equal(back[0][1].bbox, b.bbox)
     np.testing.assert_array_equal(back[2][0].keypoints, c.keypoints)
     assert list(tmp_path.glob("*.tmp")) == []
+
+
+def test_load_persons_decompresses_each_array_once(tmp_path, monkeypatch):
+    # .npz nén: mỗi lần z["bbox"] là giải nén lại cả mảng; đọc trong vòng lặp làm bước danh tính chậm 40 s / 15 s video.
+    import app.analysis.person_detector as pd
+
+    frames = [[_det(foot=(100 + i, 200)) for _ in range(5)] for i in range(50)]
+    path = tmp_path / "persons.npz"
+    save_persons(path, frames)
+    reads = []
+    real_load = np.load
+
+    class Counting:
+        def __init__(self, z):
+            self.z = z
+
+        def __getitem__(self, k):
+            reads.append(k)
+            return self.z[k]
+
+    monkeypatch.setattr(pd.np, "load", lambda p, *a, **kw: Counting(real_load(p, *a, **kw)))
+    back = load_persons(path)
+    assert len(reads) <= 4
+    assert [len(f) for f in back] == [5] * 50
+    np.testing.assert_allclose(back[7][2].bbox, frames[7][2].bbox)

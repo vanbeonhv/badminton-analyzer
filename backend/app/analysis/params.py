@@ -23,7 +23,8 @@ class AnalysisParams:
     max_speed_kmh: float = 400.0
     # --- người chơi ---
     max_player_speed_ms: float = 24.0  # người không thể di chuyển nhanh hơn (lọc nhiễu)
-    court_margin_m: float = 1.0  # người có chân ngoài sân quá mức này bị loại
+    court_margin_m: float = 1.0  # người có chân ra ngoài hai bên sân quá mức này bị loại
+    court_back_margin_m: float = 2.0  # sau biên cuối: người chơi hay lùi 1-2 m, bật nhảy ở cuối sân xa còn lùi thêm
     # --- danh tính ---
     appearance_weight_m: float = 3.0  # mét quy đổi cho 1 đơn vị khoảng cách L1 ngoại hình
     ambiguous_iou: float = 0.30  # hai hộp cùng nửa sân chồng nhau từ mức này = nghi ngờ đổi danh tính
