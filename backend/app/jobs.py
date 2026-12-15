@@ -151,8 +151,20 @@ class JobStore:
             self.update(job_id, progress=round(float(frac), 3), stage=label)
 
         try:
-            run_mod.run_pipeline(self.dir(job_id), meta["corners"], meta["names"], report,
-                                 lambda s: self.add_log(job_id, s))
+            if meta.get("mode") == "doubles":
+                from .analysis.factory import make_detectors
+                from .analysis.runner import AnalysisRequest, run_analysis
+
+                video = self.dir(job_id) / "input.mp4"
+                req = AnalysisRequest(video, meta["corners"], float(meta.get("rotation_deg", 0.0)),
+                                      {i + 1: n for i, n in enumerate(meta["slot_names"])},
+                                      float(meta.get("weight_kg", 65.0)))
+                shuttle, persons = make_detectors(config.MOCK, video, corners=req.corners_px,
+                                                  rotation_deg=req.rotation_deg)
+                run_analysis(self.dir(job_id), req, shuttle, persons, report, lambda s: self.add_log(job_id, s))
+            else:
+                run_mod.run_pipeline(self.dir(job_id), meta["corners"], meta["names"], report,
+                                     lambda s: self.add_log(job_id, s))
             self.update(job_id, status="done", progress=1.0, stage="Hoàn tất", finished=time.time())
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()

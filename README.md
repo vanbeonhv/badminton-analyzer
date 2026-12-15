@@ -45,6 +45,35 @@ Biến môi trường (đều tuỳ chọn): `BW_POSE_MODEL`, `BW_TRACKNET_DIR`,
 - Thấy rõ 4 góc ngoài của sân đôi và cả hai người chơi trong suốt clip. Chỉ hỗ trợ đánh đơn.
 - Bấm 4 góc đúng thứ tự: xa-trái, xa-phải, gần-phải, gần-trái. Đường lưới trắng xem trước phải trùng lưới thật.
 
+## Pipeline đánh đôi (4 người chơi)
+
+Pipeline mới, dùng model giấy phép rộng rãi (RTMPose qua `rtmlib` Apache-2.0, `onnxruntime-gpu` MIT, TrackNetV3 cho cầu),
+**không** dùng Ultralytics. Chạy từng giai đoạn, lưu kết quả trung gian để chạy lại phần cuối mà không phải dò lại video.
+
+```bash
+cd backend
+.venv/bin/pip install -r requirements-analysis.txt
+# rtmlib kéo theo onnxruntime bản CPU, nó che mất bản GPU. Gỡ cả hai rồi cài lại bản GPU:
+.venv/bin/pip uninstall -y onnxruntime onnxruntime-gpu && .venv/bin/pip install "onnxruntime-gpu==1.26.0"
+
+.venv/bin/python -m app.analysis.cli video.mp4 \
+  --corners "430,170;850,170;1090,650;190,650" --names "An,Bình,Chi,Dũng" --out ./ket_qua
+# tính lại từ giai đoạn cú đánh (không dò lại video): thêm --from-stage shots
+```
+
+- Bốn góc theo thứ tự xa-trái, xa-phải, gần-phải, gần-trái, toạ độ pixel của khung đã xoay. Sân phải **dựng đứng, xa ở trên**:
+  video lưu nghiêng thì dùng `--rotation 90` (hoặc 180, 270). Video quay dọc (720×1280) dùng bình thường.
+- Chỉ hỗ trợ hai vị trí quay: cân giữa sau đường biên cuối, hoặc từ một góc sân; máy cao ngang ngực trở lên, thấy cả sân.
+  Quay sát lưới hoặc máy đặt thấp không nằm trong phạm vi.
+- Slot 1, 2 là hai người ở nửa sân gần camera, slot 3, 4 ở nửa bên kia lưới. Danh tính theo nửa sân và màu áo, không theo trái/phải.
+- Kết quả ghi vào `<out>/analysis/`: `court.json`, `shuttle.json`, `persons.npz`, `tracks.json`, `shots.json`, `rallies.json`, `stats.json`
+  và thư mục `done/` đánh dấu giai đoạn hoàn tất. Mỗi tệp JSON có `schema_version`.
+- Tốc độ cầu, quãng đường và calo là **ước lượng** từ một camera, không phải số đo chính xác. Loại cú đánh do luật quyết định,
+  chỗ nào mơ hồ trả `auto` để chọn tay.
+- GPU Pascal (ví dụ Quadro P620): `onnxruntime-gpu` từ 1.27 trở lên build cho CUDA 13, đã bỏ Pascal, vì vậy ghim 1.26.0 (CUDA 12).
+  Đặt `BW_ORT_DEVICE=cpu` để buộc chạy CPU, `BW_TRACKNET_BATCH=1` nếu TrackNetV3 hết VRAM.
+- Thử nhanh không cần GPU: thêm `--fake` (detector giả trên cảnh tổng hợp). Test GPU thật: `BW_GPU_TESTS=1 pytest -m gpu`.
+
 ## Cách tính (và giới hạn)
 
 | Thông số | Cách tính |
@@ -79,6 +108,6 @@ frontend/app, components/      Next.js: tải lên, chọn góc sân (có xem tr
 ## Việc nên làm tiếp
 
 1. Chạy 3–5 clip thật, chỉnh `events.Params`, nếu cần thêm nút "sửa cú đánh" như AIEdit.
-2. Đánh đôi (4 người, gán theo nửa sân + trái/phải).
+2. Đánh đôi: pipeline đã có (mục trên). Còn trình sửa cú đánh, màn kết quả/HUD/xuất video và khung ứng dụng (bản nháp, hàng đợi).
 3. Heatmap theo từng pha cầu, xuất CSV.
 4. Khi lên server: thêm đăng nhập, giới hạn dung lượng, chuyển hàng đợi sang Redis/RQ nếu có nhiều GPU.
