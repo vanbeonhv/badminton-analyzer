@@ -1,0 +1,10 @@
+# Pipeline đánh đôi (backend/app/analysis). Giấy phép rộng rãi, KHÔNG dùng ultralytics/boxmot (AGPL).
+# Cài PyTorch bản cu126 trước (xem README). Sau đó:
+#   pip install -r requirements-analysis.txt
+#   pip uninstall -y onnxruntime            # rtmlib kéo theo bản CPU, nó đè lên bản GPU
+#   pip install --force-reinstall --no-deps onnxruntime-gpu==1.26.0
+rtmlib
+supervision
+# 1.26.0 là bản mới nhất build cho CUDA 12 có wheel Python 3.14. Từ 1.27 (và chắc chắn 1.32)
+# build cho CUDA 13, thiếu libcublas.so.13 và CUDA 13 không còn hỗ trợ Pascal (P620, sm_61).
+onnxruntime-gpu==1.26.0
