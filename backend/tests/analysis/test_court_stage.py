@@ -57,3 +57,11 @@ def test_portrait_frame():
     d = build_court_data(corners, 0.0, (720, 1280))
     x0, y0, x1, y1 = d.roi
     assert 0 <= x0 < x1 <= 720 and 0 <= y0 < y1 <= 1280
+
+
+def test_roi_includes_airspace_above_court():
+    # Cầu bay cao hơn mặt sân nhiều và đầu người phía xa nằm trên đường biên xa: ROI không được cắt phía trên.
+    corners = [[1100, 1180], [2050, 1180], [3500, 2100], [150, 2100]]
+    d = build_court_data(corners, 0.0, (3840, 2160))
+    assert d.roi[1] == 0
+    assert d.roi[3] == 2160 and d.roi[0] == 0

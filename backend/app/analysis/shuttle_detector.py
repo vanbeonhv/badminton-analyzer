@@ -36,6 +36,7 @@ class TrackNetV3Detector:
         writer, size, count = None, (0, 0), 0
         for frame in iter_frames(video, meta):
             crop = crop_roi(frame, court.roi, meta.scale)
+            crop = crop[: crop.shape[0] // 2 * 2, : crop.shape[1] // 2 * 2]  # codec mp4 cần kích thước chẵn; gốc ROI không đổi
             if writer is None:
                 size = (crop.shape[1], crop.shape[0])
                 writer = cv2.VideoWriter(str(roi_video), cv2.VideoWriter_fourcc(*"mp4v"), meta.fps, size)

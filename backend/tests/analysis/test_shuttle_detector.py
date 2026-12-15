@@ -49,6 +49,7 @@ def test_roi_video_written_with_roi_size_and_frame_count(tmp_path):
     roi_meta = probe_video(roi_video)
     cw = round(court.roi[2] * meta.scale) - round(court.roi[0] * meta.scale)
     ch = round(court.roi[3] * meta.scale) - round(court.roi[1] * meta.scale)
+    cw, ch = cw // 2 * 2, ch // 2 * 2  # bộ mã hoá mp4 chỉ nhận kích thước chẵn
     assert (roi_meta.width, roi_meta.height) == (cw, ch) and roi_meta.n_frames == meta.n_frames
     assert (info.width, info.height, info.n_frames) == (cw, ch, meta.n_frames)
     assert next(iter_frames(roi_video, roi_meta)).shape == (ch, cw, 3)

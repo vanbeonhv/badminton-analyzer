@@ -24,7 +24,8 @@ def build_court_data(
     pts = np.asarray(corners_px, dtype=float)
     (x0, y0), (x1, y1) = pts.min(axis=0), pts.max(axis=0)
     mx, my = (x1 - x0) * margin_ratio, (y1 - y0) * margin_ratio
-    rx0, ry0 = int(max(0, np.floor(x0 - mx))), int(max(0, np.floor(y0 - my)))
+    # Phía trên giữ hết tới mép khung: cầu bay cao hơn mặt sân nhiều, đầu người phía xa nằm trên biên xa.
+    rx0, ry0 = int(max(0, np.floor(x0 - mx))), 0
     rx1, ry1 = int(min(w, np.ceil(x1 + mx))), int(min(h, np.ceil(y1 + my)))
     if rx1 - rx0 < MIN_ROI_SIDE or ry1 - ry0 < MIN_ROI_SIDE:
         raise ValueError("Sân nằm ngoài khung hình, hãy bấm lại 4 góc.")
