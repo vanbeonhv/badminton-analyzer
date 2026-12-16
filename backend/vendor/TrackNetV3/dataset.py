@@ -31,7 +31,8 @@ class Shuttlecock_Trajectory_Dataset(Dataset):
         HEIGHT=HEIGHT,
         WIDTH=WIDTH,
         SIGMA=SIGMA,
-        median=None
+        median=None,
+        return_uint8=False
     ):
         """ Initialize the dataset
 
@@ -92,21 +93,36 @@ class Shuttlecock_Trajectory_Dataset(Dataset):
         self.frame_arr = frame_arr
         self.pred_dict = pred_dict
         self.padding = padding and self.sliding_step == self.seq_len
+        self.return_uint8 = return_uint8
+        self._pre_resized = False
+        self._frames_chw = None
 
         # Initialize the input data
         if self.frame_arr is not None:
             # For TrackNet inference
             assert self.data_mode == 'heatmap', f'Invalid data_mode: {self.data_mode}, frame_arr only for heatmap mode' 
             self.data_dict, self.img_config = self._gen_input_from_frame_arr()
+            self._pre_resized = (
+                isinstance(self.frame_arr, np.ndarray)
+                and self.frame_arr.ndim == 4
+                and self.frame_arr.shape[1] == self.HEIGHT
+                and self.frame_arr.shape[2] == self.WIDTH
+                and self.frame_arr.shape[3] == 3
+            )
             if self.bg_mode:
                 if median is None:
-                    median = np.median(self.frame_arr, 0)
+                    # [BW patch] Sample at most 300 frames for median to avoid OOM/slowdown on long videos
+                    step = max(1, len(self.frame_arr) // 300)
+                    median = np.median(self.frame_arr[::step], 0)
                 if self.bg_mode == 'concat':
-                    median = Image.fromarray(median.astype('uint8'))
-                    median = np.array(median.resize(size=(self.WIDTH, self.HEIGHT)))
-                    self.median = np.moveaxis(median, -1, 0)
+                    if median.shape[:2] != (self.HEIGHT, self.WIDTH):
+                        median = Image.fromarray(median.astype('uint8'))
+                        median = np.array(median.resize(size=(self.WIDTH, self.HEIGHT)))
+                    self.median = np.ascontiguousarray(np.moveaxis(median.astype(np.uint8), -1, 0))
                 else:
                     self.median = median
+            if self._pre_resized and self.bg_mode in ('', 'concat'):
+                self._frames_chw = np.ascontiguousarray(np.moveaxis(self.frame_arr, -1, 1))
         elif self.pred_dict is not None:
             # For InpaintNet inference
             assert self.data_mode == 'coordinate', f'Invalid data_mode: {self.data_mode}, pred_dict only for coordinate mode'
@@ -333,7 +349,7 @@ class Shuttlecock_Trajectory_Dataset(Dataset):
         h, w, _ = self.frame_arr[0].shape
         h_scaler, w_scaler = h / self.HEIGHT, w / self.WIDTH
 
-        id = np.array([], dtype=np.int32).reshape(0, self.seq_len, 2)
+        ids = []
         last_idx = -1
         for i in range(0, len(self.frame_arr), self.sliding_step):
             tmp_idx = []
@@ -349,8 +365,8 @@ class Shuttlecock_Trajectory_Dataset(Dataset):
                     else:
                         break
             if len(tmp_idx) == self.seq_len:
-                # Append the input sequence
-                id = np.concatenate((id, [tmp_idx]), axis=0)
+                ids.append(tmp_idx)
+        id = np.array(ids, dtype=np.int32).reshape(-1, self.seq_len, 2)
         
         return dict(id=id), dict(img_scaler=(w_scaler, h_scaler), img_shape=(w, h))
 
@@ -426,6 +442,25 @@ class Shuttlecock_Trajectory_Dataset(Dataset):
         """
         if self.frame_arr is not None:
             data_idx = self.data_dict['id'][idx] # (L,)
+
+            if self._pre_resized:
+                # [BW patch] Fast path: frames are already (N, H, W, 3) uint8 RGB, skip PIL/resize/float64
+                if self._frames_chw is not None:
+                    frames = self._frames_chw[data_idx[:, 1]].reshape(-1, self.HEIGHT, self.WIDTH)
+                    if self.bg_mode == 'concat':
+                        frames = np.concatenate((self.median, frames), axis=0)
+                else:
+                    imgs = self.frame_arr[data_idx[:, 1]] # (L, H, W, 3) uint8
+                    diff = np.sum(np.abs(imgs.astype(np.float32) - self.median.astype(np.float32)), axis=3).astype(np.uint8)
+                    if self.bg_mode == 'subtract':
+                        frames = diff # (L, H, W)
+                    else:  # subtract_concat
+                        chw = np.moveaxis(imgs, -1, 1) # (L, 3, H, W)
+                        frames = np.concatenate((chw, diff[:, None, :, :]), axis=1).reshape(-1, self.HEIGHT, self.WIDTH)
+                if self.return_uint8:
+                    return data_idx, frames
+                return data_idx, frames.astype(np.float32) / 255.0
+
             imgs = self.frame_arr[data_idx[:, 1], ...] # (L, H, W, 3)
 
             if self.bg_mode:
